@@ -1,4 +1,5 @@
 const fs = require('fs');
+const os = require('os');
 const path = require('path');
 const admin = require('firebase-admin');
 
@@ -21,7 +22,8 @@ function resolveServiceAccountPath() {
     process.env.FIREBASE_SERVICE_ACCOUNT_PATH,
     path.join(__dirname, '..', 'serviceAccountKey.json'),
     path.join(__dirname, '..', '..', 'serviceAccountKey.json'),
-    path.join(__dirname, '..', '..', '..', '..', '..', 'Credentials', 'Firebase for Slip.json'),
+    // Ryan's Mac keeps keys in ~/Developer/Credentials (never in the repo).
+    path.join(os.homedir(), 'Developer', 'Credentials', 'Firebase for Slip.json'),
   ];
 
   for (const candidate of candidates) {
