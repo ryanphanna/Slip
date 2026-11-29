@@ -10,7 +10,8 @@ This sub-roadmap tracks goals and initiatives related to hardening Slip's functi
 - **Firestore Backups**: Scheduled daily exports of receipts database collections to Cloud Storage buckets.
 
 ## Completed Initiatives
-- **Receipt-reading health alerts**: the `healthAlert` schedule (9:00, 15:00, 21:00 Toronto) texts the first `ALLOWED_PHONES` number on a failure spike or streak, Gemini key/quota errors, or Twilio 11200 webhook errors; once a day per problem, state in `system/health_alert`. (Done)
+- **Receipt-reading health alerts**: the `healthAlert` schedule (9:00, 15:00, 21:00 Toronto) texts the first `ALLOWED_PHONES` number on a failure spike or streak, Gemini key/quota errors, or Twilio 11200 webhook errors; once a day per problem, state in `system/health_alert`. The owner can turn the texts off in Settings (`healthAlertEnabled`). (Done)
+- **Receipt texts read by a worker**: the `sms` webhook saves each receipt text to `sms_inbox/{MessageSid}` and answers Twilio; the `processSms` Firestore trigger reads it, replies and deletes the doc, so no work runs after the webhook's response (CPU throttling). (Done)
 - **Rate Limiting**: Added hourly rate limiting (max 15/hour) to protect the SMS endpoint from loops and abuse. (Done)
 - **Retry Safety / Idempotency**: Implemented `MessageSid` check to prevent duplicate receipt logging from Twilio webhook retries. (Done)
 - **firebase-functions Upgrade**: Upgraded core Firebase SDK dependencies to Node 22 aligned versions; the runtime is Node 22. (Done)

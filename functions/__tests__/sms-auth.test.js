@@ -76,6 +76,20 @@ jest.mock('../lib/budget', () => ({
   checkBudgetInput: jest.requireActual('../lib/budget').checkBudgetInput,
 }));
 
+// No Firestore here: a queued receipt text is read straight away, as the
+// processSms trigger would (sms-flow.test.js covers the inbox itself).
+jest.mock('../lib/sms-inbox', () => {
+  const actual = jest.requireActual('../lib/sms-inbox');
+  const { processReceiptMessage } = jest.requireActual('../lib/sms-receipt');
+  return {
+    ...actual,
+    queueReceiptMessage: jest.fn(async ({ body, from, messageSid, numMedia }) => {
+      processReceiptMessage({ body, from, maskedFrom: actual.maskPhone(from), messageSid, numMedia });
+      return 'queued';
+    }),
+  };
+});
+
 const { sms } = require('../index');
 const { validateTwilioSignature, sendSms } = require('../lib/twilio');
 const { isMessageProcessed, checkRateLimit } = require('../lib/store');

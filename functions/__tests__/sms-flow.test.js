@@ -8,6 +8,7 @@ jest.mock('firebase-functions/v2/https', () => ({
   HttpsError: class HttpsError extends Error {},
 }));
 jest.mock('firebase-functions/v2/scheduler', () => ({ onSchedule: jest.fn((_o, h) => h) }));
+jest.mock('firebase-functions/v2/firestore', () => ({ onDocumentCreated: jest.fn((_o, h) => h) }));
 jest.mock('firebase-functions/params', () => ({
   defineSecret: jest.fn(() => ({ value: () => '' })),
   defineString: jest.fn((_n, opts) => ({ value: () => (opts && opts.default) || '' })),
@@ -30,11 +31,30 @@ const { validateTwilioSignature, sendSms, fetchMedia } = require('../lib/twilio'
 const { parseReceiptFromBase64, parseReceiptFromText, groupReceiptPhotos } = require('../lib/receipt');
 const { saveImages, saveFailedImages } = require('../lib/image-store');
 const config = require('../lib/config');
-const { sms } = require('../index');
+const { sms: smsWebhook, processSms } = require('../index');
+
+// What Firestore does in production: each text the webhook saved to
+// sms_inbox starts processSms. Not awaited, like the real trigger, so a test
+// can look at the webhook's answer before the receipt is read.
+let triggered = new Set();
+function runInboxTrigger() {
+  const inbox = fake.store.sms_inbox || new Map();
+  const fresh = [...inbox.keys()].filter((id) => !triggered.has(id));
+  fresh.forEach((id) => triggered.add(id));
+  return Promise.all(fresh.map(async (id) => {
+    const snap = await fake.db.collection('sms_inbox').doc(id).get();
+    return processSms({ data: snap, params: { messageId: id } });
+  }));
+}
+async function sms(req, res) {
+  await smsWebhook(req, res);
+  runInboxTrigger();
+}
 
 let fake;
 beforeEach(() => {
   fake = createFakeFirestore();
+  triggered = new Set();
   admin.firestore.mockReturnValue(fake.db);
   admin.firestore.FieldValue = fake.db.FieldValue;
   admin.firestore.Timestamp = fake.db.Timestamp;
@@ -145,6 +165,61 @@ describe('request validation', () => {
     await sms(makeReq({ NumMedia: String(config.MAX_MEDIA_ATTACHMENTS + 1) }), res);
     expect(lastSms()).toMatch(/photos at a time/);
     expect(fetchMedia).not.toHaveBeenCalled();
+  });
+});
+
+describe('receipt texts wait in sms_inbox (RYN-112)', () => {
+  it('answers Twilio only after saving the text, and reads nothing itself', async () => {
+    parseReceiptFromText.mockResolvedValue(GOOD);
+    const res = makeRes();
+    await smsWebhook(makeReq({ Body: 'Costco 23.50', From: FROM, Extra: 'not kept' }), res);
+    expect(res.send).toHaveBeenCalledWith('<Response/>');
+    expect(parseReceiptFromText).not.toHaveBeenCalled();
+    expect(fake.store.sms_inbox.get('SM1')).toMatchObject({ from: FROM, messageSid: 'SM1', numMedia: 0, body: { Body: 'Costco 23.50' } });
+    expect(fake.store.sms_inbox.get('SM1').body).toEqual({ Body: 'Costco 23.50' });
+  });
+
+  it('keeps only the photo fields the reader needs', async () => {
+    await smsWebhook(makeReq({ NumMedia: '1', MediaUrl0: 'https://api.twilio.com/media/1', MediaContentType0: 'image/jpeg', MediaUrl1: 'https://x' }), makeRes());
+    expect(fake.store.sms_inbox.get('SM1').body).toEqual({ Body: '', MediaUrl0: 'https://api.twilio.com/media/1', MediaContentType0: 'image/jpeg' });
+  });
+
+  it('the trigger saves the receipt, replies, and clears the inbox', async () => {
+    parseReceiptFromText.mockResolvedValue(GOOD);
+    await smsWebhook(makeReq({ Body: 'Costco 23.50' }), makeRes());
+    await runInboxTrigger();
+    expect(receipts()).toHaveLength(1);
+    expect(lastSms()).toContain('Saved: Costco');
+    expect(fake.store.sms_inbox.size).toBe(0);
+  });
+
+  it('clears the inbox even when the read fails', async () => {
+    parseReceiptFromText.mockRejectedValue(new Error('gemini exploded'));
+    await smsWebhook(makeReq({ Body: 'Costco 23.50' }), makeRes());
+    await runInboxTrigger();
+    expect(failures()).toHaveLength(1);
+    expect(fake.store.sms_inbox.size).toBe(0);
+  });
+
+  it('a repeat of a text still waiting is answered but not saved again', async () => {
+    await smsWebhook(makeReq({ Body: 'Costco 23.50' }), makeRes());
+    const res = makeRes();
+    await smsWebhook(makeReq({ Body: 'Costco 23.50' }), res);
+    expect(res.send).toHaveBeenCalledWith('<Response/>');
+    expect(fake.store.sms_inbox.size).toBe(1);
+    expect(sendSms).not.toHaveBeenCalled();
+  });
+
+  it('when the text cannot be saved, asks the sender to resend and still answers Twilio', async () => {
+    const realCollection = fake.db.collection.bind(fake.db);
+    jest.spyOn(fake.db, 'collection').mockImplementation((name) => (name === 'sms_inbox'
+      ? { doc: () => ({ create: async () => { throw new Error('firestore down'); } }) }
+      : realCollection(name)));
+    const res = makeRes();
+    await smsWebhook(makeReq({ Body: 'Costco 23.50' }), res);
+    expect(res.send).toHaveBeenCalledWith('<Response/>');
+    expect(lastSms()).toMatch(/send it again/);
+    expect(parseReceiptFromText).not.toHaveBeenCalled();
   });
 });
 

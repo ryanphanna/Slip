@@ -1,5 +1,6 @@
 const { onRequest, onCall, HttpsError } = require('firebase-functions/v2/https');
 const { onSchedule } = require('firebase-functions/v2/scheduler');
+const { onDocumentCreated } = require('firebase-functions/v2/firestore');
 const { defineSecret, defineString } = require('firebase-functions/params');
 const logger = require('firebase-functions/logger');
 const admin = require('firebase-admin');
@@ -23,7 +24,7 @@ if (!admin.storage) {
 const { validateTwilioSignature, sendSms } = require('./lib/twilio');
 const { isMessageProcessed, checkRateLimit } = require('./lib/store');
 const { isAllowed, allowedPhones, ownerPhone } = require('./lib/allowlist');
-const { processReceiptMessage } = require('./lib/sms-receipt');
+const { queueReceiptMessage, processQueuedMessage, maskPhone, INBOX } = require('./lib/sms-inbox');
 const { commandReply, oops } = require('./lib/sms-commands');
 const { sendMonthlyDigest, sendWeeklyBudgetCheck } = require('./lib/digest');
 const { summarizeRuntimeHealth } = require('./lib/runtime-health');
@@ -54,13 +55,6 @@ let startupHealthLogged = false;
 function twimlOk(res) {
   res.set('Content-Type', 'text/xml');
   res.send('<Response/>');
-}
-
-function maskPhone(phone) {
-  if (!phone || typeof phone !== 'string') return 'unknown';
-  const clean = phone.trim();
-  if (clean.length <= 4) return clean;
-  return `+${'*'.repeat(clean.length - 5)}${clean.slice(-4)}`;
 }
 
 exports.sms = onRequest(
@@ -185,11 +179,34 @@ exports.sms = onRequest(
       }
     }
 
-    // ACK Twilio immediately — receipt parsing (Gemini) can exceed the 15s webhook
-    // timeout. Processing continues in the background; result arrives via sendSms.
+    // Receipt parsing (Gemini) can take longer than Twilio's 15s webhook
+    // timeout, and work done after answering may be CPU-throttled. So the text
+    // is saved for processSms (below) and Twilio is answered only after that
+    // save; the reply arrives via sendSms (RYN-112).
+    try {
+      const queued = await queueReceiptMessage({ body: req.body, from, messageSid, numMedia });
+      if (queued === 'duplicate') logger.info('Message already waiting to be read (idempotency)', { messageSid });
+    } catch (err) {
+      logger.error('Could not queue receipt text', { messageSid, from: maskedFrom, error: err.message });
+      await Promise.resolve(sendSms(from, `${oops()} I couldn't take that receipt just now. Please send it again in a minute.`)).catch(() => {});
+    }
     twimlOk(res);
-    processReceiptMessage({ body: req.body, from, maskedFrom, messageSid, numMedia });
   }
+);
+
+// Reads each receipt text the sms webhook saved, saves the receipt(s) and
+// texts back. No automatic retries: failures are recorded for Retry in the
+// web app instead, and a re-run could save a receipt twice.
+exports.processSms = onDocumentCreated(
+  {
+    document: `${INBOX}/{messageId}`,
+    secrets: [twilioAccountSid, twilioAuthToken, twilioPhoneNumber, geminiApiKey, allowedPhonesSecret, webhookUrlSecret],
+    timeoutSeconds: config.FUNCTION_TIMEOUT_SECONDS,
+    memory: '512MiB',
+    concurrency: 1, // like sms: photo buffers and Gemini payloads fill 512MiB
+    retry: false,
+  },
+  (event) => processQueuedMessage(event.data)
 );
 
 const SCHEDULED_SECRETS = [twilioAccountSid, twilioAuthToken, twilioPhoneNumber, allowedPhonesSecret];
