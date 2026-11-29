@@ -90,7 +90,7 @@ class FakeCollection {
     const map = this.store[this.name];
     return {
       id,
-      get: async () => (map.has(id) ? makeSnapshotDoc(id, map.get(id)) : { exists: false, id, get: () => undefined, data: () => undefined }),
+      get: async () => ({ ...(map.has(id) ? makeSnapshotDoc(id, map.get(id)) : { exists: false, id, get: () => undefined, data: () => undefined }), ref: this.doc(id) }),
       set: async (data, opts = {}) => {
         const existing = opts.merge && map.has(id) ? map.get(id) : {};
         map.set(id, resolveSentinels({ ...existing, ...data }));

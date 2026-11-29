@@ -6,13 +6,14 @@ const { receiptRecord } = require('./store');
 const { parseReceiptFromBase64, parseReceiptFromText, photoReadNothing } = require('./receipt');
 const { getSettings, updateSettings, settingsId } = require('./settings');
 const config = require('./config');
-const { isAllowed } = require('./allowlist');
+const { requireAuth, loadOwnedDoc } = require('./web-auth');
+const { downloadImage, downloadImages } = require('./image-store');
 const importTokens = require('./import-tokens');
 const { monthStatsFromDocs, loadAllReceipts, isMonthKey, shiftMonthKey, topMerchants } = require('./query');
 const { pointsFromDocs } = require('./loyalty');
 const { removeReceipt } = require('./receipt-delete');
 const {
-  appError, unauthenticated, permissionDenied, invalidArgument, notFound, failedPrecondition, resourceExhausted,
+  appError, invalidArgument, notFound, failedPrecondition, resourceExhausted,
 } = require('./errors');
 
 const EDITABLE_FIELDS = new Set([
@@ -24,17 +25,6 @@ const EXPLANATION_MAX_LENGTH = 300;
 // Most receipts one CSV export returns (RYN-864); the web app says when it was cut short.
 const EXPORT_MAX_RECEIPTS = 5000;
 const VISIBLE_FAILURE_STATUSES = new Set(['failed', 'pending', '', 'resolved', 'duplicate', 'retrying']);
-
-function requireAuth(request) {
-  if (!request.auth?.uid || !request.auth.token?.phone_number) {
-    throw unauthenticated('Authentication required');
-  }
-  // Same ALLOWED_PHONES list the SMS path uses; fails closed if unset.
-  if (!isAllowed(request.auth.token.phone_number)) {
-    throw permissionDenied('This account is not enabled for Slip');
-  }
-  return { uid: request.auth.uid, phone: request.auth.token.phone_number };
-}
 
 function cleanPatch(data) {
   return Object.fromEntries(Object.entries(data || {}).filter(([key]) => EDITABLE_FIELDS.has(key)));
@@ -50,14 +40,11 @@ function receiptQuery(db, uid, phone) {
   return db.collection('receipts').where('from', '==', phone).orderBy('createdAt', 'desc');
 }
 
-async function loadImageUrls(bucket, paths) {
-  const results = await Promise.allSettled(paths.map(async (path) => {
-    const file = bucket.file(path);
-    const [buffer] = await file.download();
-    const [metadata] = await file.getMetadata();
-    return `data:${metadata.contentType || 'image/jpeg'};base64,${buffer.toString('base64')}`;
-  }));
-  return results.filter((result) => result.status === 'fulfilled').map((result) => result.value);
+// Photos as data URLs for the browser; a missing photo is left out.
+async function loadImageUrls(paths) {
+  const results = await Promise.allSettled(paths.map(downloadImage));
+  return results.filter((result) => result.status === 'fulfilled')
+    .map(({ value }) => `data:${value.mimeType};base64,${value.base64}`);
 }
 
 async function listReceipts(request) {
@@ -89,10 +76,7 @@ async function getReceipt(request) {
   const { phone } = requireAuth(request);
   const id = String(request.data?.id || '');
   if (!id) throw invalidArgument('Receipt id is required');
-  const doc = await admin.firestore().collection('receipts').doc(id).get();
-  if (!doc.exists || doc.get('from') !== phone) {
-    throw notFound('Receipt not found');
-  }
+  const doc = await loadOwnedDoc('receipts', id, phone);
   return serializeDoc(doc);
 }
 
@@ -124,11 +108,8 @@ async function updateReceipt(request) {
   const { phone } = requireAuth(request);
   const id = String(request.data?.id || '');
   if (!id) throw invalidArgument('Receipt id is required');
-  const ref = admin.firestore().collection('receipts').doc(id);
-  const snapshot = await ref.get();
-  if (!snapshot.exists || snapshot.get('from') !== phone) {
-    throw notFound('Receipt not found');
-  }
+  const snapshot = await loadOwnedDoc('receipts', id, phone);
+  const { ref } = snapshot;
 
   const rawPatch = request.data?.patch;
   const cleared = checkFieldClears(rawPatch);
@@ -154,25 +135,16 @@ async function deleteReceipt(request) {
   const { phone } = requireAuth(request);
   const id = String(request.data?.id || '');
   if (!id) throw invalidArgument('Receipt id is required');
-  const db = admin.firestore();
-  const doc = await db.collection('receipts').doc(id).get();
-  if (!doc.exists || doc.get('from') !== phone) {
-    throw notFound('Receipt not found');
-  }
-  await removeReceipt(db, id, doc.data());
+  const doc = await loadOwnedDoc('receipts', id, phone);
+  await removeReceipt(admin.firestore(), id, doc.data());
   return { id, deleted: true };
 }
 
 async function getReceiptImageUrls(request) {
   const { phone } = requireAuth(request);
   const id = String(request.data?.id || '');
-  const doc = await admin.firestore().collection('receipts').doc(id).get();
-  if (!doc.exists || doc.get('from') !== phone) {
-    throw notFound('Receipt not found');
-  }
-
-  const bucket = admin.storage().bucket();
-  const urls = await loadImageUrls(bucket, doc.get('imagePaths') || []);
+  const doc = await loadOwnedDoc('receipts', id, phone);
+  const urls = await loadImageUrls(doc.get('imagePaths') || []);
   return { urls };
 }
 
@@ -266,12 +238,8 @@ async function getPoints(request) {
 async function getProcessingFailureImageUrls(request) {
   const { phone } = requireAuth(request);
   const id = String(request.data?.id || '');
-  const doc = await admin.firestore().collection('processing_failures').doc(id).get();
-  if (!doc.exists || doc.get('from') !== phone) {
-    throw notFound('Processing failure not found');
-  }
-  const bucket = admin.storage().bucket();
-  const urls = await loadImageUrls(bucket, doc.get('imagePaths') || []);
+  const doc = await loadOwnedDoc('processing_failures', id, phone);
+  const urls = await loadImageUrls(doc.get('imagePaths') || []);
   return { urls };
 }
 
@@ -372,13 +340,7 @@ async function retryProcessing(request) {
   try {
     let raw;
     if (paths.length > 0) {
-      const bucket = admin.storage().bucket();
-      const images = await Promise.all(paths.map(async (path) => {
-        const file = bucket.file(path);
-        const [buffer] = await file.download();
-        const [metadata] = await file.getMetadata();
-        return { base64: buffer.toString('base64'), mimeType: metadata.contentType || 'image/jpeg' };
-      }));
+      const images = await downloadImages(paths);
       raw = await parseReceiptFromBase64(images, undefined, isFirstReceipt);
       // Never save a blank receipt; the failure stays open to retry again.
       if (photoReadNothing(raw)) throw appError('nothing-read', "Still couldn't read anything from these photos");
@@ -531,11 +493,8 @@ async function updateItem(request) {
   const { phone } = requireAuth(request);
   const id = String(request.data?.id || '').trim();
   if (!id) throw invalidArgument('Item id is required');
-  const ref = admin.firestore().collection('items').doc(id);
-  const snapshot = await ref.get();
-  if (!snapshot.exists || snapshot.get('from') !== phone) {
-    throw notFound('Item not found');
-  }
+  const snapshot = await loadOwnedDoc('items', id, phone);
+  const { ref } = snapshot;
   const clean = normalizeItemPatch(request.data?.patch);
   await ref.set({ ...clean, updatedAt: admin.firestore.FieldValue.serverTimestamp() }, { merge: true });
   return { id, ...snapshot.data(), ...clean };

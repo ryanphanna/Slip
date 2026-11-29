@@ -56,6 +56,19 @@ async function saveFailedImages(images, messageSid) {
   return saveImageFiles(images, messageSid, config.STORAGE_PREFIX_FAILED);
 }
 
+// One stored photo as { base64, mimeType }, the shape the receipt reader takes.
+async function downloadImage(path) {
+  const file = admin.storage().bucket().file(path);
+  const [buffer] = await file.download();
+  const [metadata] = await file.getMetadata();
+  return { base64: buffer.toString('base64'), mimeType: metadata.contentType || 'image/jpeg' };
+}
+
+// Every photo, or a rejection if any one can't be read.
+function downloadImages(paths) {
+  return Promise.all(paths.map(downloadImage));
+}
+
 // Decides what to do with one stored photo when the receipt or failure that
 // used it is being deleted. Returns 'delete', 'shared' (another receipt or
 // failure still uses it) or 'skip' (outside `prefixes`, or we could not be
@@ -77,4 +90,4 @@ async function classifyImage(db, path, { prefixes, receiptId = null, failureId =
 // Every prefix a receipt's photos can be stored under.
 const RECEIPT_IMAGE_PREFIXES = [config.STORAGE_PREFIX_TEMPORARY, config.STORAGE_PREFIX_PERMANENT, config.STORAGE_PREFIX_FAILED];
 
-module.exports = { saveImages, saveFailedImages, classifyImage, RECEIPT_IMAGE_PREFIXES };
+module.exports = { saveImages, saveFailedImages, downloadImage, downloadImages, classifyImage, RECEIPT_IMAGE_PREFIXES };

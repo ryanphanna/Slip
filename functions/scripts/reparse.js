@@ -47,6 +47,7 @@ const db = admin.firestore();
 
 const { parseReceiptFromBase64 } = require('../lib/receipt');
 const { validateReceipt } = require('../lib/validate');
+const { downloadImages } = require('../lib/image-store');
 
 const args = process.argv.slice(2);
 const dryRun = args.includes('--dry-run');
@@ -55,15 +56,6 @@ const docIds = args.filter(a => !a.startsWith('--'));
 if (docIds.length === 0) {
   console.error('Usage: node scripts/reparse.js [--dry-run] <docId> [<docId> ...]');
   process.exit(1);
-}
-
-async function downloadImage(imagePath) {
-  const bucket = admin.storage().bucket();
-  const file = bucket.file(imagePath);
-  const [buffer] = await file.download();
-  const [meta] = await file.getMetadata();
-  const mimeType = meta.contentType || 'image/jpeg';
-  return { base64: buffer.toString('base64'), mimeType };
 }
 
 const RECEIPT_FIELDS = ['merchant', 'location', 'date', 'total', 'subtotal', 'tax', 'category',
@@ -102,7 +94,7 @@ async function reparse(docId) {
   }
 
   console.log(`[${docId}] Downloading ${imagePaths.length} image(s)...`);
-  const images = await Promise.all(imagePaths.map(downloadImage));
+  const images = await downloadImages(imagePaths);
 
   console.log(`[${docId}] Parsing with Gemini...`);
   const raw = await parseReceiptFromBase64(images);

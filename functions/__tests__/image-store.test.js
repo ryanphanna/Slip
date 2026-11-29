@@ -1,7 +1,13 @@
 jest.mock('firebase-admin', () => {
   const saveMock = jest.fn();
-  const fileMock = jest.fn(() => ({
+  const files = {};
+  const fileMock = jest.fn((path) => ({
     save: saveMock,
+    download: async () => {
+      if (!files[path]) throw new Error('No such object');
+      return [Buffer.from(files[path].content)];
+    },
+    getMetadata: async () => [{ contentType: files[path]?.contentType }],
   }));
   const bucketMock = jest.fn(() => ({
     file: fileMock,
@@ -14,12 +20,13 @@ jest.mock('firebase-admin', () => {
       saveMock,
       fileMock,
       bucketMock,
+      files,
     },
   };
 });
 
 const admin = require('firebase-admin');
-const { saveImages, saveFailedImages } = require('../lib/image-store');
+const { saveImages, saveFailedImages, downloadImage, downloadImages } = require('../lib/image-store');
 const { localDateString } = require('../lib/validate');
 
 // A receipt with a recent date and an item, so nothing about it needs checking.
@@ -123,5 +130,26 @@ describe('image-store helper', () => {
 
     expect(noDate).toEqual(['receipts-permanent/MM1/0.png']);
     expect(noItems).toEqual(['receipts-permanent/MM2/0.png']);
+  });
+});
+
+describe('downloadImage(s)', () => {
+  const { files } = admin.__mocks;
+  beforeEach(() => {
+    for (const key of Object.keys(files)) delete files[key];
+    files['a.png'] = { content: 'one', contentType: 'image/png' };
+    files['b.jpg'] = { content: 'two' };
+  });
+
+  it('reads a stored photo in the shape the receipt reader takes', async () => {
+    expect(await downloadImage('a.png')).toEqual({ base64: Buffer.from('one').toString('base64'), mimeType: 'image/png' });
+    // No stored content type falls back to JPEG.
+    expect((await downloadImage('b.jpg')).mimeType).toBe('image/jpeg');
+  });
+
+  it('reads every photo in order, or fails if one is missing', async () => {
+    const images = await downloadImages(['b.jpg', 'a.png']);
+    expect(images.map((image) => image.mimeType)).toEqual(['image/jpeg', 'image/png']);
+    await expect(downloadImages(['a.png', 'missing.png'])).rejects.toThrow('No such object');
   });
 });
