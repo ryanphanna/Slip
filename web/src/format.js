@@ -40,6 +40,14 @@ export function formatPurchaseDate(value) {
   return Number.isNaN(date.getTime()) ? value : `${months[date.getMonth()]} ${date.getDate()}, ${date.getFullYear()}`;
 }
 
+// The year Slip corrected on a photo receipt (RYN-73, RYN-929): "read as
+// Nov 2, 2024", or '' when the date was never corrected.
+export function dateReadAs(receipt) {
+  const original = receipt?.dateCorrectedFrom;
+  if (typeof original !== 'string' || !original || original === receipt.date) return '';
+  return `read as ${formatPurchaseDate(original)}`;
+}
+
 export function formatListDate(value) {
   if (!value) return 'No date';
   const date = new Date(`${value}T00:00:00`);
@@ -145,7 +153,7 @@ export function flagReasons(receipt) {
   const statement = receipt.statementReview;
   return [
     ...(receipt.possibleDuplicate ? [{ key: 'duplicate', text: 'Possible duplicate of an earlier receipt', duplicateOf: receipt.possibleDuplicateOf || null }] : []),
-    ...(receipt.dateNeedsCheck ? [{ key: 'date', text: 'Check the date' }] : []),
+    ...(receipt.dateNeedsCheck ? [{ key: 'date', text: dateReadAs(receipt) ? `Check the date: ${dateReadAs(receipt)}` : 'Check the date' }] : []),
     ...(receipt.totalsNeedCheck ? [{ key: 'totals', text: receipt.checkNote ? `Amounts don't add up: ${receipt.checkNote}` : 'Amounts don\'t add up' }] : []),
     ...(receipt.currencyNeedsCheck ? [{ key: 'currency', text: 'Check the currency' }] : []),
     ...(receipt.itemsNeedCheck ? [{ key: 'items', text: 'Items missing' }] : []),

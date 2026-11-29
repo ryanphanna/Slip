@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { call } from '../firebase.js';
-import { amountOrNull, CHECK_FIELDS, flagReasons, formatMoney, formatPurchaseDate, hasDistinctPublicName, isFlagged, statementCharge } from '../format.js';
+import { amountOrNull, CHECK_FIELDS, dateReadAs, flagReasons, formatMoney, formatPurchaseDate, hasDistinctPublicName, isFlagged, statementCharge } from '../format.js';
 
 const CURRENCIES = [
   ['CAD', 'Canadian dollar'],
@@ -172,7 +172,7 @@ export default function ReceiptDetail({ receipt, onClose, onSaved, onDeleted, on
 
   const readOnly = <div className="detail-form read-only-detail">
     <div className="summary-grid">
-      <div><small>Purchased</small><strong>{formatPurchaseDate(receipt.date)}</strong></div>
+      <div><small>Purchased</small><strong>{formatPurchaseDate(receipt.date)}</strong>{dateReadAs(receipt) && <small>{dateReadAs(receipt)}</small>}</div>
       <div><small>Category</small><strong>{receipt.category || 'Other'}</strong></div>
       <div><small>Items</small><strong>{(receipt.items || []).length}</strong></div>
       <div><small>Type</small><strong>{receipt.type === 'refund' ? 'Refund' : 'Purchase'}</strong></div>

@@ -4,7 +4,7 @@
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 import { test } from 'node:test';
-import { CATEGORIES, CHECK_FIELDS, SPENDING_CATEGORIES, budgetLabel, isFlagged, statementCharge } from './format.js';
+import { CATEGORIES, CHECK_FIELDS, SPENDING_CATEGORIES, budgetLabel, dateReadAs, flagReasons, isFlagged, statementCharge } from './format.js';
 
 const require = createRequire(import.meta.url);
 const server = {
@@ -54,4 +54,14 @@ test('statementCharge shows the account, date, amount and description, never a l
   assert.equal(charge.line, 'Amex Cobalt · June 21, 2025 · $51.13');
   assert.equal(charge.description, 'LAMAISONSIMONS');
   assert.equal(statementCharge({ account: 'Visa 4520123498761234', amount: '9.5' }).line, 'Visa …1234 · $9.50');
+});
+
+test('dateReadAs shows the year Slip corrected, and nothing otherwise (RYN-929)', () => {
+  assert.equal(dateReadAs({ date: '2026-11-02', dateCorrectedFrom: '2024-11-02' }), 'read as Nov 2, 2024');
+  assert.equal(dateReadAs({ date: '2026-11-02' }), '');
+  assert.equal(dateReadAs({ date: '2026-11-02', dateCorrectedFrom: '2026-11-02' }), '');
+  assert.equal(dateReadAs(null), '');
+  const [reason] = flagReasons({ date: '2026-11-02', dateNeedsCheck: true, dateCorrectedFrom: '2024-11-02' });
+  assert.equal(reason.text, 'Check the date: read as Nov 2, 2024');
+  assert.equal(flagReasons({ date: '2026-11-02', dateNeedsCheck: true })[0].text, 'Check the date');
 });
