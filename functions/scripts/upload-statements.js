@@ -32,7 +32,7 @@ const { importReceipt } = require('../lib/import-receipt');
 const { loadStatementTombstones } = require('../lib/receipt-delete');
 const { listFiles, readStatementFiles } = require('../lib/statement-files');
 const {
-  classify, alreadyInSlip, matchToReceipts, assignKeys, planEntries, statementField, freeReceipts, planMarks,
+  classify, alreadyInSlip, matchToReceipts, assignKeys, planEntries, statementField, freeReceipts, markedReceipts, planMarks,
 } = require('../lib/statement-import');
 
 const { STATEMENT_TOKEN_ID: TOKEN_ID, isStatementEntry } = require('../lib/statement-entry');
@@ -111,7 +111,7 @@ async function main() {
   const free = freeReceipts(real);
   const inSlip = alreadyInSlip(transactions, known);
   const open = transactions.filter((t) => !inSlip.has(t));
-  const { matches, unclear } = matchToReceipts(open, free, { rules, guardReceipts: real });
+  const { matches, unclear } = matchToReceipts(open, free, { rules, guardReceipts: real, markedReceipts: markedReceipts(real) });
   const existingKeys = await usedKeys(db, open.map((t) => keys.get(t)));
   const { entries, skipped, invalid } = planEntries(transactions, { docs: known, matches, unclear, rules, existingKeys, keys });
 
@@ -122,6 +122,10 @@ async function main() {
   const unreadFormats = {};
   unread.forEach((e) => { unreadFormats[`${e.format} ${e.account || ''}`.trim()] = (unreadFormats[`${e.format} ${e.account || ''}`.trim()] || 0) + 1; });
   if (unread.length) console.log('Not read:', unreadFormats);
+  for (const e of inventory.filter((x) => x.note || (x.reconciliation && !x.reconciliation.ok))) {
+    const problems = e.reconciliation && !e.reconciliation.ok ? `: ${e.reconciliation.problems.join('; ')}` : '';
+    console.log(`  ${e.account || e.format} ${e.month || ''}${e.note ? ` (${e.note})` : ''}${problems}`);
+  }
   if (dropped.coveredByCsv || dropped.duplicateLines) console.log('Dropped as copies:', dropped);
 
   const matchedSet = new Set(matches.map((m) => m.transaction));

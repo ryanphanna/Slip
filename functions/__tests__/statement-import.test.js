@@ -497,7 +497,7 @@ describe('card cash back (RYN-902)', () => {
 });
 
 describe('a re-run after a save is clean (RYN-902)', () => {
-  const { freeReceipts, planMarks, statementField } = require('../lib/statement-import');
+  const { freeReceipts, markedReceipts, planMarks, statementField } = require('../lib/statement-import');
 
   // What scripts/upload-statements.js does, with the saves applied to `docs`.
   function run(docs, lines, { save }) {
@@ -506,7 +506,7 @@ describe('a re-run after a save is clean (RYN-902)', () => {
     const real = docs.filter((d) => !d.importSource);
     const inSlip = alreadyInSlip(transactions, docs);
     const open = transactions.filter((t) => !inSlip.has(t));
-    const { matches, unclear } = matchToReceipts(open, freeReceipts(real), { guardReceipts: real });
+    const { matches, unclear } = matchToReceipts(open, freeReceipts(real), { guardReceipts: real, markedReceipts: markedReceipts(real) });
     const { entries } = planEntries(transactions, { docs, matches, unclear });
     if (save) {
       entries.forEach((e) => docs.push({ id: `e${docs.length}`, ...e.args, importSource: { client: 'statement' }, statement: e.statement }));
@@ -545,6 +545,18 @@ describe('a re-run after a save is clean (RYN-902)', () => {
     expect(first).toEqual({ entries: 0, matches: 0, unclear: 1 });
     expect(coffee.statement).toBeUndefined();
     expect(coffee.statementReview.others.map((c) => c.description)).toEqual(['PRETEND MALL B']);
+    expect(run(docs, lines, { save: false })).toEqual({ entries: 0, matches: 0, unclear: 0 });
+  });
+
+  test('a same-store charge with another amount near a marked receipt joins its mark', () => {
+    const lunch = receipt({
+      merchant: 'Pretend Diner', date: '2031-09-01', total: 20,
+      statementReview: { reason: 'x', charge: { account: 'Test Card', date: '2031-09-01', amount: 20, description: 'OTHER NAME' } },
+    });
+    const docs = [lunch];
+    const lines = () => [tx({ date: '2031-09-02', description: 'PRETEND DINER TORONTO', amount: 24 })];
+    expect(run(docs, lines, { save: true })).toEqual({ entries: 0, matches: 0, unclear: 1 });
+    expect(lunch.statementReview.others.map((c) => c.amount)).toEqual([24]);
     expect(run(docs, lines, { save: false })).toEqual({ entries: 0, matches: 0, unclear: 0 });
   });
 

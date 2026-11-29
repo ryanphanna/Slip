@@ -182,9 +182,12 @@ const sameSign = (r, t) => (r.total < 0) === (t.amount < 0);
 // income never match. Receipts with a saved `statement` field are taken
 // already and should be left out of `receipts`; `guardReceipts` (default
 // `receipts`) are every real receipt, for the duplicate guard.
+// `markedReceipts` are receipts waiting on a statement mark: never linked,
+// but a charge that may be one of them (the unclear rules below) is unclear
+// too, so it joins that mark instead of being added.
 // Returns { matches: [{ receipt, transaction, how }], unclear: [{ receipt,
 // transaction, reason }] }.
-function matchToReceipts(transactions, receipts, { rules = [], guardReceipts = receipts } = {}) {
+function matchToReceipts(transactions, receipts, { rules = [], guardReceipts = receipts, markedReceipts = [] } = {}) {
   const charges = transactions
     .map((t) => ({ t, bucket: t.bucket || classify(t, rules), words: statementWords(lineText(t)) }))
     .filter((c) => c.t.date && !['transfer', 'income'].includes(c.bucket));
@@ -233,7 +236,8 @@ function matchToReceipts(transactions, receipts, { rules = [], guardReceipts = r
   }
   // Unclear: the same amount under another name, or the same store with an
   // amount within 30%.
-  for (const entry of list) {
+  const marked = markedReceipts.filter(usableReceipt).map((r) => ({ r, words: receiptWords(r.merchant) }));
+  for (const entry of [...list, ...marked]) {
     if (matched.has(entry.r)) continue;
     const r = entry.r;
     const sameAmount = near(r.date, 2).find((c) => !used.has(c) && sameSign(r, c.t) && amountFits(r, c.t));
@@ -262,6 +266,12 @@ function matchToReceipts(transactions, receipts, { rules = [], guardReceipts = r
 // later run never links it to a different charge than the one it names.
 function freeReceipts(receipts) {
   return receipts.filter((r) => !isStatementEntry(r) && !r.statement && !r.statementReview);
+}
+
+// Real receipts with a statement mark and no charge linked (for
+// matchToReceipts' markedReceipts).
+function markedReceipts(receipts) {
+  return receipts.filter((r) => !isStatementEntry(r) && !r.statement && r.statementReview);
 }
 
 // The statement marks to save for `unclear` pairs: one per receipt. The
@@ -578,6 +588,7 @@ module.exports = {
   REASONS,
   reviewCharges,
   freeReceipts,
+  markedReceipts,
   planMarks,
   streetName,
   recategorize,
