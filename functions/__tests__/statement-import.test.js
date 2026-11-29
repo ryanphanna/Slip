@@ -416,3 +416,21 @@ describe('balance transfers', () => {
     expect(entries[0].args.merchant).toBe('Payment to MBNA Mastercard');
   });
 });
+
+describe('store names and categories', () => {
+  const { guess } = require('../lib/statement-import');
+  test('a leading store number keeps the name', () => {
+    expect(cleanName('#999 SPORT CHEK         TORONTO')).toBe('Sport Chek');
+    expect(guess('#999 SPORT CHEK TORONTO')).toEqual(['Shopping', null]);
+  });
+
+  test.each([
+    "JACK ASTOR'S PRETEND      Toronto",
+    'PRETEND BAO 001            TORONTO',
+    'CHIPOTLE ONLINE         HALIFAX',
+    'EL CONVENTO PRETEND 000 TORONTO',
+    'PRETEND NOODLE HOUSE',
+  ])('%s is a restaurant', (name) => {
+    expect(guess(name)).toEqual(['Takeout/Dining', 'Restaurant']);
+  });
+});
