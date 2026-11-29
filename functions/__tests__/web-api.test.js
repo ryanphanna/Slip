@@ -12,9 +12,11 @@ const { parseReceiptFromBase64, parseReceiptFromText } = require('../lib/receipt
 const {
   cleanPatch, requireAuth, EDITABLE_FIELDS, VISIBLE_FAILURE_STATUSES,
   listReceipts, getReceipt, updateReceipt, deleteReceipt, listFlaggedReceipts, exportReceipts, EXPORT_MAX_RECEIPTS, listProcessingFailures, listNotifications,
-  retryProcessing, importTargetReceipts, listItems, updateItem,
+  listItems, updateItem,
   getUserSettings, updateUserSettings,
 } = require('../lib/web-api');
+const { retryProcessing } = require('../lib/retry-processing');
+const { importTargetReceipts } = require('../lib/target-import');
 
 process.env.ALLOWED_PHONES = '+14165551234,+14165559999';
 
@@ -48,13 +50,15 @@ function seed(collection, id, data) {
 }
 
 describe('allowlist enforcement', () => {
-  const webApi = require('../lib/web-api');
+  // Every web callable, wherever it lives.
+  const webApi = { ...require('../lib/web-api'), ...require('../lib/retry-processing'), ...require('../lib/target-import') };
   const handlers = Object.entries(webApi).filter(([name, fn]) => typeof fn === 'function' && !['requireAuth', 'cleanPatch'].includes(name));
   const STRANGER = { auth: { uid: 'stranger', token: { phone_number: '+14165550000' } } };
   const originalAllowed = process.env.ALLOWED_PHONES;
   afterEach(() => { process.env.ALLOWED_PHONES = originalAllowed; });
 
   it('covers every exported callable handler', () => {
+    expect(handlers.map(([name]) => name)).toEqual(expect.arrayContaining(['retryProcessing', 'importTargetReceipts', 'listReceipts']));
     expect(handlers.length).toBeGreaterThanOrEqual(16);
   });
 

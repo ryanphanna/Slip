@@ -6,7 +6,8 @@ jest.mock('../lib/receipt', () => ({ parseReceiptFromBase64: jest.fn(), parseRec
 process.env.ALLOWED_PHONES = '+14165551234,+14165559999';
 
 const admin = require('firebase-admin');
-const webApi = require('../lib/web-api');
+// Every web callable, wherever it lives.
+const webApi = { ...require('../lib/web-api'), ...require('../lib/retry-processing'), ...require('../lib/target-import') };
 
 const ME = { auth: { uid: 'me', token: { phone_number: '+14165551234' } } };
 const OTHER_DATA = '+14165559999'; // another allowed account whose data must stay invisible

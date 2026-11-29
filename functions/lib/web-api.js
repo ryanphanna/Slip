@@ -1,20 +1,14 @@
 const admin = require('firebase-admin');
-const crypto = require('node:crypto');
 const { validateReceipt, normalizeEditPatch, normalizeItemPatch } = require('./validate');
-const { readReceipt, checkReceipt, CHECK_FIELDS, isFlagged } = require('./receipt-checks');
-const { receiptRecord } = require('./store');
-const { parseReceiptFromBase64, parseReceiptFromText, photoReadNothing } = require('./receipt');
-const { getSettings, updateSettings, settingsId } = require('./settings');
-const config = require('./config');
+const { CHECK_FIELDS, isFlagged } = require('./receipt-checks');
+const { getSettings, updateSettings } = require('./settings');
 const { requireAuth, loadOwnedDoc } = require('./web-auth');
-const { downloadImage, downloadImages } = require('./image-store');
+const { downloadImage } = require('./image-store');
 const importTokens = require('./import-tokens');
 const { monthStatsFromDocs, loadAllReceipts, isMonthKey, shiftMonthKey, topMerchants } = require('./query');
 const { pointsFromDocs } = require('./loyalty');
 const { removeReceipt } = require('./receipt-delete');
-const {
-  appError, invalidArgument, notFound, failedPrecondition, resourceExhausted,
-} = require('./errors');
+const { invalidArgument } = require('./errors');
 
 const EDITABLE_FIELDS = new Set([
   'merchant', 'location', 'date', 'total', 'subtotal', 'tax', 'category',
@@ -243,244 +237,6 @@ async function getProcessingFailureImageUrls(request) {
   return { urls };
 }
 
-const RETRY_CLAIM_STALE_MS = 3 * 60 * 1000;
-
-// Atomically claims a failure for retry: rejects already-recovered or
-// in-flight failures and enforces the per-account hourly retry limit, so
-// repeated or concurrent calls cannot trigger extra Gemini calls.
-async function claimRetry(db, failureRef, phone) {
-  const limitRef = db.collection('retry_limits').doc(settingsId(phone));
-  return db.runTransaction(async (tx) => {
-    const failure = await tx.get(failureRef);
-    if (!failure.exists || failure.get('from') !== phone) throw notFound('Processing failure not found');
-    const status = failure.get('status');
-    if (status === 'recovered') throw failedPrecondition('This receipt was already recovered');
-    if (status === 'resolved') throw failedPrecondition('This item was already resolved');
-    const startedAt = failure.get('retryStartedAt')?.toMillis?.() || 0;
-    if (status === 'retrying' && Date.now() - startedAt < RETRY_CLAIM_STALE_MS) {
-      throw failedPrecondition('A retry for this receipt is already in progress');
-    }
-    const paths = failure.get('imagePaths') || [];
-    const sourceText = typeof failure.get('sourceText') === 'string' ? failure.get('sourceText').trim() : '';
-    if (paths.length === 0 && !sourceText) throw invalidArgument('This failure has no stored image or text to retry');
-
-    const limit = await tx.get(limitRef);
-    const windowStart = limit.exists ? limit.get('windowStart') || 0 : 0;
-    const inWindow = Date.now() - windowStart < config.RETRY_RATE_LIMIT_WINDOW_MS;
-    const count = inWindow && limit.exists ? limit.get('count') || 0 : 0;
-    if (count >= config.RETRY_RATE_LIMIT_PER_HOUR) {
-      throw resourceExhausted('Too many retries. Try again later.');
-    }
-    const claimWindowStart = inWindow && limit.exists ? windowStart : Date.now();
-    tx.set(limitRef, { from: phone, windowStart: claimWindowStart, count: count + 1 });
-
-    const previousStatus = status === 'retrying' ? (failure.get('previousStatus') ?? 'failed') : (status ?? 'failed');
-    const token = crypto.randomUUID();
-    tx.set(failureRef, {
-      status: 'retrying',
-      // A stale takeover keeps the original pre-retry status, never 'retrying'.
-      previousStatus,
-      retryToken: token,
-      retryWindowStart: claimWindowStart,
-      retryStartedAt: admin.firestore.Timestamp.fromMillis(Date.now()),
-    }, { merge: true });
-    return {
-      paths,
-      sourceText,
-      token,
-      messageSid: failure.get('messageSid') || null,
-      messagePart: failure.get('messagePart') ?? null,
-      previousStatus,
-      receivedAt: failure.get('createdAt')?.toDate?.() || new Date(),
-      limitRef,
-      windowStart: claimWindowStart,
-    };
-  });
-}
-
-async function retryProcessing(request) {
-  const { phone } = requireAuth(request);
-  const id = String(request.data?.id || '');
-  if (!id) throw invalidArgument('Failure id is required');
-  const db = admin.firestore();
-  const failureRef = db.collection('processing_failures').doc(id);
-  const { paths, sourceText, token, messageSid, messagePart, previousStatus, receivedAt, limitRef, windowStart } = await claimRetry(db, failureRef, phone);
-
-  // Only the claim's owner may release it, and only while it is still held;
-  // a superseded or finished claim is never overwritten. `refund` returns the
-  // rate-limit slot when no Gemini result was obtained.
-  const release = ({ refund, status, extra = {} }) => db.runTransaction(async (tx) => {
-    const current = await tx.get(failureRef);
-    if (current.get('status') !== 'retrying' || current.get('retryToken') !== token) return;
-    if (refund) {
-      const limit = await tx.get(limitRef);
-      if (limit.exists && limit.get('windowStart') === windowStart && (limit.get('count') || 0) > 0) {
-        tx.set(limitRef, { count: limit.get('count') - 1 }, { merge: true });
-      }
-    }
-    tx.set(failureRef, {
-      status: status || previousStatus,
-      retryToken: null,
-      ...extra,
-      updatedAt: admin.firestore.FieldValue.serverTimestamp(),
-    }, { merge: true });
-  }).catch(() => {});
-
-  // Same rule as the SMS path: an account's very first receipt is parsed on the Pro model.
-  let isFirstReceipt = false;
-  try {
-    const existing = await db.collection('receipts').where('from', '==', phone).limit(1).get();
-    isFirstReceipt = existing.empty;
-  } catch (_) {
-    // Not critical; fall back to the default model.
-  }
-
-  let receipt;
-  let flags;
-  try {
-    let raw;
-    if (paths.length > 0) {
-      const images = await downloadImages(paths);
-      raw = await parseReceiptFromBase64(images, undefined, isFirstReceipt);
-      // Never save a blank receipt; the failure stays open to retry again.
-      if (photoReadNothing(raw)) throw appError('nothing-read', "Still couldn't read anything from these photos");
-    } else {
-      // Text-only failure: re-parse the pasted text through the same text path SMS uses.
-      raw = await parseReceiptFromText(sourceText, isFirstReceipt);
-      const extractedNothing = raw.merchant == null && raw.total == null
-        && (!Array.isArray(raw.items) || raw.items.length === 0);
-      if (extractedNothing) throw appError('not-a-receipt', "That text didn't look like a receipt");
-    }
-    receipt = readReceipt(raw);
-    ({ flags } = await checkReceipt(receipt, phone, { receivedAt, fromPhotos: paths.length > 0, skipResendCheck: true }));
-  } catch (error) {
-    if (error.code === 'not-a-receipt') {
-      // The text was read fine but is not a receipt: retrying can never help, so
-      // close the failure instead of leaving it retryable. The Gemini call was
-      // made, so the rate-limit slot stays used.
-      await release({ refund: false, status: 'resolved', extra: { resolution: 'not-a-receipt' } });
-      throw failedPrecondition(error.message);
-    }
-    if (error.code === 'nothing-read') {
-      // The reader ran, so the rate-limit slot stays used.
-      await release({ refund: false });
-      throw failedPrecondition(error.message);
-    }
-    await release({ refund: true });
-    throw error;
-  }
-
-  const receiptRef = db.collection('receipts').doc();
-  try {
-    await db.runTransaction(async (tx) => {
-      const current = await tx.get(failureRef);
-      if (current.get('status') !== 'retrying' || current.get('retryToken') !== token) {
-        throw failedPrecondition('This retry was superseded');
-      }
-      tx.set(receiptRef, receiptRecord(receipt, phone, messageSid, paths, {
-        ...flags,
-        ownerUid: request.auth.uid,
-        ...(messagePart != null ? { messagePart } : {}),
-        recoveredFromFailure: id,
-      }));
-      tx.set(failureRef, {
-        status: 'recovered',
-        recoveredReceiptId: receiptRef.id,
-        retryToken: null,
-        updatedAt: admin.firestore.FieldValue.serverTimestamp(),
-      }, { merge: true });
-    });
-  } catch (error) {
-    if (error.code !== 'failed-precondition') await release({ refund: false });
-    throw error;
-  }
-  return { id: receiptRef.id, ...receipt, ...flags };
-}
-
-function canonicalItemId(phone, merchant, item) {
-  const identity = item.itemNumber || item.productUrl || item.publicName || item.name;
-  return crypto.createHash('sha256').update(`${phone}|${merchant}|${String(identity).trim().toLowerCase()}`).digest('hex').slice(0, 32);
-}
-
-async function importTargetReceipts(request) {
-  const { uid, phone } = requireAuth(request);
-  const records = request.data?.receipts;
-  if (!Array.isArray(records) || records.length === 0 || records.length > 100) {
-    throw invalidArgument('Provide between 1 and 100 Target receipts');
-  }
-
-  const db = admin.firestore();
-  const imported = [];
-  const skipped = [];
-  for (const record of records) {
-    if (String(record.merchant || '').trim().toLowerCase() !== 'target' || !record.sourceOrderId) {
-      throw invalidArgument('Each import record must be a Target receipt with a sourceOrderId');
-    }
-    const existing = await db.collection('receipts')
-      .where('from', '==', phone)
-      .where('sourceOrderId', '==', String(record.sourceOrderId))
-      .limit(1)
-      .get();
-    const receipt = validateReceipt({ ...record, merchant: 'Target' });
-    const itemWrites = [];
-    receipt.items = receipt.items.map((item) => {
-      const itemId = canonicalItemId(phone, 'target', item);
-      itemWrites.push(db.collection('items').doc(itemId).set({
-        ...item,
-        id: itemId,
-        merchant: 'Target',
-        merchantKey: 'target',
-        // The receipt's currency, so the web app can show an item's price
-        // without loading its receipt (CIV-434).
-        currency: receipt.currency,
-        from: phone,
-        ownerUid: uid,
-        publicName: item.publicName || item.name,
-        updatedAt: admin.firestore.FieldValue.serverTimestamp(),
-      }, { merge: true }));
-      return { ...item, itemId };
-    });
-    await Promise.all(itemWrites);
-
-    const sourceFields = {
-      source: 'target',
-      sourceOrderId: String(record.sourceOrderId),
-      sourceOrderType: record.sourceOrderType === 'in-store' ? 'in-store' : 'online',
-      sourceUrl: typeof record.sourceUrl === 'string' ? record.sourceUrl : null,
-      sourceInvoiceUrl: typeof record.sourceInvoiceUrl === 'string' ? record.sourceInvoiceUrl : null,
-      audited: record.audited === true,
-      auditStatus: record.audited === true ? 'audited' : 'needs_review',
-      sourceSubtotal: Number.isFinite(Number(record.sourceSubtotal)) ? Number(record.sourceSubtotal) : null,
-      sourceTax: Number.isFinite(Number(record.sourceTax)) ? Number(record.sourceTax) : null,
-      sourceDiscountTotal: Number.isFinite(Number(record.sourceDiscountTotal)) ? Number(record.sourceDiscountTotal) : null,
-      sourceTotal: Number.isFinite(Number(record.sourceTotal)) ? Number(record.sourceTotal) : null,
-      auditLineItemsTotal: receipt.items.reduce((sum, item) => sum + (item.lineTotal ?? item.price ?? 0), 0),
-      // Saved as CAD when no currency was sent; flag it like an AI import (CIV-434).
-      currencyNeedsCheck: record.currency === undefined ? true : admin.firestore.FieldValue.delete(),
-    };
-    if (!existing.empty) {
-      await existing.docs[0].ref.set({ ...receipt, ...sourceFields, merchantKey: 'target', editedAt: admin.firestore.FieldValue.serverTimestamp() }, { merge: true });
-      skipped.push({ sourceOrderId: String(record.sourceOrderId), id: existing.docs[0].id, updated: true });
-      continue;
-    }
-
-    const legacy = receipt.date && receipt.total != null
-      ? await db.collection('receipts').where('from', '==', phone).where('merchantKey', '==', 'target').where('date', '==', receipt.date).where('total', '==', receipt.total).limit(1).get()
-      : { empty: true };
-    if (!legacy.empty) {
-      await legacy.docs[0].ref.set({ ...sourceFields, ...receipt, merchantKey: 'target', editedAt: admin.firestore.FieldValue.serverTimestamp() }, { merge: true });
-      skipped.push({ sourceOrderId: String(record.sourceOrderId), id: legacy.docs[0].id, updated: true });
-      continue;
-    }
-
-    const ref = db.collection('receipts').doc();
-    if (record.currency !== undefined) delete sourceFields.currencyNeedsCheck;
-    await ref.set({ ...receipt, ...sourceFields, merchantKey: 'target', from: phone, ownerUid: uid, messageSid: null, imagePaths: [], createdAt: admin.firestore.FieldValue.serverTimestamp() });
-    imported.push({ sourceOrderId: String(record.sourceOrderId), id: ref.id });
-  }
-  return { imported, skipped };
-}
-
 async function listItems(request) {
   const { phone } = requireAuth(request);
   const snapshot = await admin.firestore().collection('items').where('from', '==', phone).limit(500).get();
@@ -546,8 +302,6 @@ module.exports = {
   getMonthlyRecap,
   getPoints,
   getProcessingFailureImageUrls,
-  retryProcessing,
-  importTargetReceipts,
   listItems,
   updateItem,
   getUserSettings,
