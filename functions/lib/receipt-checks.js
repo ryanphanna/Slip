@@ -1,5 +1,6 @@
 const { validateReceipt, dateLooksWrong, totalsLookWrong, itemsLookMissing } = require('./validate');
 const { findDuplicate, findPossibleDuplicate } = require('./store');
+const { CHECK_FIELDS, isFlagged } = require('./check-fields');
 
 // The checks every new receipt goes through, whichever way it arrives (text
 // message, retry from Notifications, AI import), so a fix lands everywhere at
@@ -61,19 +62,6 @@ function flagNotes(receipt, flags) {
     ...(flags.dateNeedsCheck && receipt.date ? [`Check the date: ${receipt.date} looks wrong.`] : []),
     ...(flags.totalsNeedCheck ? ['Check the amounts: the items, tax and total don\'t add up.'] : []),
   ];
-}
-
-// Every "check this" mark a saved receipt can carry, including the
-// statement-import mark (CIV-1194). The web app can clear these, never set them.
-const CHECK_FIELDS = [
-  'possibleDuplicate', 'possibleDuplicateOf', 'dateNeedsCheck', 'totalsNeedCheck',
-  'currencyNeedsCheck', 'itemsNeedCheck', 'statementReview', 'checkNote',
-];
-
-// True when a receipt still has a mark to look at.
-function isFlagged(receipt) {
-  return Boolean(receipt.possibleDuplicate || receipt.dateNeedsCheck || receipt.totalsNeedCheck
-    || receipt.currencyNeedsCheck || receipt.itemsNeedCheck || receipt.statementReview);
 }
 
 module.exports = { readReceipt, checkFlags, checkReceipt, flagNotes, CHECK_FIELDS, isFlagged, discountNotItemized, DISCOUNT_NOTE };

@@ -101,7 +101,7 @@ export function categorySegments(categories) {
 }
 
 // Check marks set when a receipt is saved (CIV-1194). Mirrors CHECK_FIELDS in
-// functions/lib/receipt-checks.js.
+// functions/lib/check-fields.js (format.test.js checks they match).
 export const CHECK_FIELDS = ['possibleDuplicate', 'possibleDuplicateOf', 'dateNeedsCheck', 'totalsNeedCheck', 'currencyNeedsCheck', 'itemsNeedCheck', 'statementReview', 'checkNote'];
 
 export function isFlagged(receipt) {
