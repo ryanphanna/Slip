@@ -3,6 +3,7 @@ const fs = require('fs');
 const path = require('path');
 const { execFileSync } = require('child_process');
 const twilio = require('twilio');
+const { parsePhones } = require('../lib/phones');
 
 function loadDotenv(filePath) {
   if (!fs.existsSync(filePath)) return;
@@ -92,7 +93,7 @@ async function main() {
   const webhookUrl = requireConfig('WEBHOOK_URL');
   const authToken = requireConfig('TWILIO_AUTH_TOKEN');
   const to = requireConfig('TWILIO_PHONE_NUMBER');
-  const from = getEnv('SMOKE_FROM') || getConfig('ALLOWED_PHONES').split(',')[0]?.trim();
+  const from = getEnv('SMOKE_FROM') || parsePhones(getConfig('ALLOWED_PHONES'))[0];
   if (!from) throw new Error('Set SMOKE_FROM or ALLOWED_PHONES for the smoke sender');
 
   const body = process.argv[2] || 'LAST';

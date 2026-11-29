@@ -1,3 +1,5 @@
+const { parsePhones } = require('./phones');
+
 function readConfigValue(envName, secretParam) {
   const envValue = process.env[envName];
   if (envValue) return { value: envValue, source: 'env' };
@@ -16,11 +18,7 @@ function readConfigValue(envName, secretParam) {
 
 function getAllowedPhoneCount(raw) {
   if (!raw) return 0;
-  return raw
-    .split(',')
-    .map(part => part.trim())
-    .filter(Boolean)
-    .length;
+  return parsePhones(raw).length;
 }
 
 function maskWebhookHost(url) {

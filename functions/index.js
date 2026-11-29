@@ -23,7 +23,7 @@ if (!admin.storage) {
 const { validateTwilioSignature, sendSms } = require('./lib/twilio');
 const { isMessageProcessed, checkRateLimit } = require('./lib/store');
 const { getMonthlyStats, getSpendingStats, getLastReceipt } = require('./lib/query');
-const { isAllowed } = require('./lib/allowlist');
+const { isAllowed, allowedPhones, ownerPhone } = require('./lib/allowlist');
 const { setBudget, getBudgetReport, getBudgetStatus } = require('./lib/budget');
 const { resolveCategory, isSpendingCategory, SPENDING_CATEGORIES } = require('./lib/categories');
 const { formatMoney, alsoSpentLine, currencyOf } = require('./lib/money');
@@ -313,14 +313,10 @@ exports.sms = onRequest(
 
 const SCHEDULED_SECRETS = [twilioAccountSid, twilioAuthToken, twilioPhoneNumber, allowedPhonesSecret];
 
-function parseAllowedPhones() {
-  return (allowedPhonesSecret.value() || '').split(',').map(p => p.trim()).filter(Boolean);
-}
-
 exports.monthlyDigest = onSchedule(
   { schedule: '0 9 1 * *', timeZone: 'America/Toronto', secrets: SCHEDULED_SECRETS },
   async () => {
-    const phones = parseAllowedPhones();
+    const phones = allowedPhones();
     const results = await Promise.allSettled(phones.map(p => sendMonthlyDigest(p)));
     results.forEach((r, i) => {
       if (r.status === 'rejected') logger.error('Monthly digest failed', { phone: phones[i], error: r.reason?.message });
@@ -331,7 +327,7 @@ exports.monthlyDigest = onSchedule(
 exports.weeklyBudgetCheck = onSchedule(
   { schedule: '0 18 * * 0', timeZone: 'America/Toronto', secrets: SCHEDULED_SECRETS },
   async () => {
-    const phones = parseAllowedPhones();
+    const phones = allowedPhones();
     const results = await Promise.allSettled(phones.map(p => sendWeeklyBudgetCheck(p)));
     results.forEach((r, i) => {
       if (r.status === 'rejected') logger.error('Weekly budget check failed', { phone: phones[i], error: r.reason?.message });
@@ -364,7 +360,7 @@ exports.healthAlert = onSchedule(
     try {
       const twilioClient = require('twilio')(twilioAccountSid.value(), twilioAuthToken.value());
       const result = await runHealthAlert({
-        phone: parseAllowedPhones()[0],
+        phone: ownerPhone(),
         sendSms,
         listWebhookFailures: (sinceMs) => checkWebhookHealth(twilioClient, { sinceMs }),
         geminiKeyMissing: !summarizeRuntimeHealth({ geminiApiKey }).hasGeminiApiKey,

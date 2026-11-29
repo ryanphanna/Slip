@@ -62,6 +62,8 @@ jest.mock('../lib/image-store', () => ({
 
 jest.mock('../lib/allowlist', () => ({
   isAllowed: jest.fn(),
+  allowedPhones: jest.fn(() => []),
+  ownerPhone: jest.fn(() => null),
 }));
 
 jest.mock('../lib/budget', () => ({

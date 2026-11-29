@@ -9,6 +9,7 @@ const { parseReceiptFromBase64 } = require('../lib/receipt');
 const { validateReceipt } = require('../lib/validate');
 const { saveReceipt, findDuplicate } = require('../lib/store');
 const { saveImages } = require('../lib/image-store');
+const { parsePhones } = require('../lib/phones');
 
 const initializedAdmin = initializeAdminApp();
 const admin = initializedAdmin && initializedAdmin.admin ? initializedAdmin.admin : require('firebase-admin');
@@ -62,13 +63,6 @@ function requireConfig(name) {
     throw new Error(`Missing required config: ${name}`);
   }
   return value;
-}
-
-function parsePhones(value) {
-  return String(value || '')
-    .split(',')
-    .map(part => part.trim())
-    .filter(Boolean);
 }
 
 function parseArgs(argv) {
