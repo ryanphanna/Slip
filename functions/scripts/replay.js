@@ -5,9 +5,8 @@ const { execFileSync } = require('child_process');
 const twilio = require('twilio');
 const { initializeAdminApp } = require('../lib/admin');
 const { fetchMedia } = require('../lib/twilio');
-const { parseReceiptFromBase64 } = require('../lib/receipt');
-const { validateReceipt } = require('../lib/validate');
-const { saveReceipt, findDuplicate } = require('../lib/store');
+const { readPhotoReceipt } = require('../lib/receipt-pipeline');
+const { saveReceipt } = require('../lib/store');
 const { saveImages } = require('../lib/image-store');
 const { parsePhones } = require('../lib/phones');
 
@@ -130,6 +129,17 @@ function buildSummaryLine({ merchant, total, category }) {
   return `${safeMerchant} — ${safeTotal} (${category || 'Other'})`;
 }
 
+// The Firebase Auth account for a sender's phone, so a replayed receipt is
+// owned like one saved from the web app. Null when there is none or the
+// lookup fails; looked up once per sender.
+const ownerUids = new Map();
+async function ownerUidFor(phone) {
+  if (!ownerUids.has(phone)) {
+    ownerUids.set(phone, admin.auth().getUserByPhoneNumber(phone).then((user) => user.uid).catch(() => null));
+  }
+  return ownerUids.get(phone);
+}
+
 async function processMessage(client, msg, { notify }) {
   const existing = await admin.firestore()
     .collection('receipts')
@@ -146,17 +156,18 @@ async function processMessage(client, msg, { notify }) {
     return { status: 'skipped', reason: 'no-media' };
   }
 
-  const raw = await parseReceiptFromBase64(images);
-  const receipt = validateReceipt(raw);
-  if (raw.confidence != null) receipt.confidence = raw.confidence;
-
-  const duplicateId = await findDuplicate(receipt, msg.from);
+  // Same read and checks as a text message, judged against when it arrived.
+  const { receipt, duplicateId, flags } = await readPhotoReceipt(images, msg.from, {
+    messageSid: msg.sid,
+    receivedAt: msg.dateCreated ? new Date(msg.dateCreated) : undefined,
+  });
   if (duplicateId) {
     return { status: 'skipped', reason: 'duplicate', duplicateId };
   }
 
-  const imagePaths = await saveImages(images, msg.sid);
-  await saveReceipt(receipt, msg.from, msg.sid, imagePaths);
+  const imagePaths = await saveImages(images, msg.sid, receipt);
+  const ownerUid = await ownerUidFor(msg.from);
+  await saveReceipt(receipt, msg.from, msg.sid, imagePaths, { ...flags, ...(ownerUid ? { ownerUid } : {}) });
 
   if (notify) {
     const prefix = receipt.type === 'refund' ? 'Saved Refund' : 'Saved';
@@ -249,6 +260,7 @@ if (require.main === module) {
 }
 
 module.exports = {
+  processMessage,
   parseArgs,
   parsePhones,
   shouldConsiderMessage,

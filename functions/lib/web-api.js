@@ -1,5 +1,5 @@
 const admin = require('firebase-admin');
-const { validateReceipt, normalizeEditPatch, normalizeItemPatch } = require('./validate');
+const { validateReceipt, normalizeEditPatch, normalizeItemPatch, EDITABLE_FIELDS } = require('./validate');
 const { CHECK_FIELDS, isFlagged } = require('./receipt-checks');
 const { getSettings, updateSettings } = require('./settings');
 const { requireAuth, loadOwnedDoc } = require('./web-auth');
@@ -10,11 +10,6 @@ const { pointsFromDocs } = require('./loyalty');
 const { removeReceipt } = require('./receipt-delete');
 const { invalidArgument } = require('./errors');
 
-const EDITABLE_FIELDS = new Set([
-  'merchant', 'location', 'date', 'total', 'subtotal', 'tax', 'category',
-  'subCategory', 'currency', 'type', 'isSubscription', 'loyaltyPointsEarned',
-  'loyaltyPointsBalance', 'items',
-]);
 const EXPLANATION_MAX_LENGTH = 300;
 // Most receipts one CSV export returns (RYN-864); the web app says when it was cut short.
 const EXPORT_MAX_RECEIPTS = 5000;

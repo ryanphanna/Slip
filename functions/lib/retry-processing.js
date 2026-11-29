@@ -1,14 +1,13 @@
 const admin = require('firebase-admin');
 const crypto = require('node:crypto');
 const config = require('./config');
-const { readReceipt, checkReceipt } = require('./receipt-checks');
 const { receiptRecord } = require('./store');
-const { parseReceiptFromBase64, parseReceiptFromText, photoReadNothing } = require('./receipt');
+const { readPhotoReceipt, readText, checkedReceipt } = require('./receipt-pipeline');
 const { settingsId } = require('./settings');
 const { downloadImages } = require('./image-store');
 const { requireAuth } = require('./web-auth');
 const {
-  appError, invalidArgument, notFound, failedPrecondition, resourceExhausted,
+  invalidArgument, notFound, failedPrecondition, resourceExhausted,
 } = require('./errors');
 
 // Retry from Notifications: re-reads a failed receipt's stored photos or
@@ -109,21 +108,17 @@ async function retryProcessing(request) {
   let receipt;
   let flags;
   try {
-    let raw;
+    const checkOptions = { receivedAt, skipResendCheck: true };
     if (paths.length > 0) {
-      const images = await downloadImages(paths);
-      raw = await parseReceiptFromBase64(images, undefined, isFirstReceipt);
-      // Never save a blank receipt; the failure stays open to retry again.
-      if (photoReadNothing(raw)) throw appError('nothing-read', "Still couldn't read anything from these photos");
+      // Never save a blank receipt; a 'nothing-read' failure stays open to retry again.
+      ({ receipt, flags } = await readPhotoReceipt(await downloadImages(paths), phone, {
+        isFirstReceipt, nothingMessage: "Still couldn't read anything from these photos", ...checkOptions,
+      }));
     } else {
-      // Text-only failure: re-parse the pasted text through the same text path SMS uses.
-      raw = await parseReceiptFromText(sourceText, isFirstReceipt);
-      const extractedNothing = raw.merchant == null && raw.total == null
-        && (!Array.isArray(raw.items) || raw.items.length === 0);
-      if (extractedNothing) throw appError('not-a-receipt', "That text didn't look like a receipt");
+      // Text-only failure: re-read the pasted text through the same text path SMS uses.
+      const raw = await readText(sourceText, { isFirstReceipt });
+      ({ receipt, flags } = await checkedReceipt(raw, phone, { ...checkOptions, fromPhotos: false }));
     }
-    receipt = readReceipt(raw);
-    ({ flags } = await checkReceipt(receipt, phone, { receivedAt, fromPhotos: paths.length > 0, skipResendCheck: true }));
   } catch (error) {
     if (error.code === 'not-a-receipt') {
       // The text was read fine but is not a receipt: retrying can never help, so

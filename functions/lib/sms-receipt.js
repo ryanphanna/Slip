@@ -1,13 +1,14 @@
 const logger = require('firebase-functions/logger');
 const { sendSms, fetchMedia } = require('./twilio');
-const { parseReceiptFromBase64, parseReceiptFromText, groupReceiptPhotos, photoReadNothing } = require('./receipt');
+const { groupReceiptPhotos } = require('./receipt');
+const { readPhotos, readText, checkedReceipt } = require('./receipt-pipeline');
 const { saveReceipt, saveProcessingFailure } = require('./store');
 const { getLastReceipt } = require('./query');
 const { saveImages, saveFailedImages } = require('./image-store');
 const { getCategoryBudgetStatus } = require('./budget');
 const { isSpending } = require('./categories');
 const { formatMoney, currencyOf, DEFAULT_CURRENCY } = require('./money');
-const { readReceipt, checkReceipt, flagNotes } = require('./receipt-checks');
+const { flagNotes } = require('./receipt-checks');
 const config = require('./config');
 const { oops } = require('./sms-commands');
 
@@ -41,11 +42,10 @@ function processReceiptMessage({ body, from, maskedFrom, messageSid, numMedia })
           return;
         }
 
-        raw = await parseReceiptFromText(bodyText, isFirstReceipt);
-
-        const extractedNothing = raw.merchant == null && raw.total == null &&
-          (!Array.isArray(raw.items) || raw.items.length === 0);
-        if (extractedNothing) {
+        try {
+          raw = await readText(bodyText, { isFirstReceipt });
+        } catch (readErr) {
+          if (readErr.code !== 'not-a-receipt') throw readErr;
           logger.info('Text message did not look like a receipt, skipping save', { messageSid });
           await sendSms(from, "That didn't look like a receipt. Send INFO for commands.");
           return;
@@ -86,26 +86,25 @@ function processReceiptMessage({ body, from, maskedFrom, messageSid, numMedia })
         // Photos in one text can be one long receipt or several receipts.
         photoGroups = await groupReceiptPhotos(images);
         if (photoGroups.length === 1) {
-          raw = await parseReceiptFromBase64(images, undefined, isFirstReceipt);
-          if (photoReadNothing(raw)) throw new Error('Nothing could be read from the photos');
+          raw = await readPhotos(images, { isFirstReceipt });
         }
       }
 
       // Saves one read receipt and returns its reply text. `part` numbers the
       // receipts of a text that held several (null for a single receipt).
       async function saveParsedReceipt(raw, receiptImages, part) {
-        const receipt = readReceipt(raw);
-
-        // Store images and run the checks in parallel to optimize latency
-        const [imagePaths, { duplicateId, flags }] = await Promise.all([
-          receiptImages.length > 0
-            ? saveImages(receiptImages, messageSid, receipt).catch(err => {
+        // Store images alongside the checks to optimize latency
+        const { receipt, duplicateId, flags, alongside: imagePaths } = await checkedReceipt(raw, from, {
+          fromPhotos: receiptImages.length > 0,
+          messageSid,
+          messagePart: part,
+          whileChecking: (clean) => (receiptImages.length > 0
+            ? saveImages(receiptImages, messageSid, clean).catch(err => {
                 logger.error('Image storage failed (non-fatal)', { messageSid, error: err.message });
                 return [];
               })
-            : Promise.resolve([]),
-          checkReceipt(receipt, from, { fromPhotos: receiptImages.length > 0, messageSid, messagePart: part }),
-        ]);
+            : Promise.resolve([])),
+        });
 
         storedImagePaths = imagePaths;
         if (duplicateId) {
@@ -176,8 +175,7 @@ function processReceiptMessage({ body, from, maskedFrom, messageSid, numMedia })
           const label = `Receipt ${part + 1} of ${photoGroups.length}`;
           receiptSaved = false; // tracks this part only until the loop ends
           try {
-            const partRaw = await parseReceiptFromBase64(groupImages, undefined, isFirstReceipt);
-            if (photoReadNothing(partRaw)) throw new Error('Nothing could be read from the photos');
+            const partRaw = await readPhotos(groupImages, { isFirstReceipt });
             const reply = await saveParsedReceipt(partRaw, groupImages, part);
             replies.push(`${label}: ${reply}`);
           } catch (partErr) {

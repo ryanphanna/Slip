@@ -4,6 +4,13 @@ const { VALID_CATEGORIES } = require('./categories');
 const { invalidArgument } = require('./errors');
 const { round2 } = require('./money');
 const VALID_TYPES = ['purchase', 'refund'];
+// The receipt fields a reader fills in and a person may edit (web app); the
+// reparse script compares the same fields.
+const EDITABLE_FIELDS = new Set([
+  'merchant', 'location', 'date', 'total', 'subtotal', 'tax', 'category',
+  'subCategory', 'currency', 'type', 'isSubscription', 'loyaltyPointsEarned',
+  'loyaltyPointsBalance', 'items',
+]);
 
 function normalizeMerchant(name) {
   if (typeof name !== 'string') return null;
@@ -238,4 +245,4 @@ function toNumber(val) {
   return isFinite(n) ? round2(n) : null;
 }
 
-module.exports = { validateReceipt, normalizeMerchant, extractIkeaItemNumber, VALID_CATEGORIES, VALID_TYPES, isRealDate, dateLooksWrong, totalsLookWrong, itemsLookMissing, localDateString, normalizeEditPatch, normalizeItemPatch };
+module.exports = { validateReceipt, EDITABLE_FIELDS, normalizeMerchant, extractIkeaItemNumber, VALID_CATEGORIES, VALID_TYPES, isRealDate, dateLooksWrong, totalsLookWrong, itemsLookMissing, localDateString, normalizeEditPatch, normalizeItemPatch };

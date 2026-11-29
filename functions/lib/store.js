@@ -93,8 +93,9 @@ async function findDuplicate(receipt, from, { messageSid, messagePart } = {}) {
 // A possible duplicate: same merchant + total + receipt date, but saved outside
 // the rapid-resend window. These are real repeats often enough (two identical
 // coffees) that they are saved and flagged rather than dropped. Returns the
-// earlier receipt id, or null.
-async function findPossibleDuplicate(receipt, from) {
+// earlier receipt id, or null. `excludeId` is a receipt that doesn't count
+// (the one being re-read).
+async function findPossibleDuplicate(receipt, from, { excludeId } = {}) {
   if (!receipt.merchant || receipt.total == null || !receipt.date) return null;
 
   const snap = await admin.firestore().collection('receipts')
@@ -102,9 +103,10 @@ async function findPossibleDuplicate(receipt, from) {
     .where('merchantKey', '==', receipt.merchant.trim().toLowerCase())
     .where('total', '==', receipt.total)
     .where('date', '==', receipt.date)
-    .limit(1)
+    .limit(excludeId ? 2 : 1)
     .get();
-  return snap.empty ? null : snap.docs[0].id;
+  const earlier = snap.docs.find((doc) => doc.id !== excludeId);
+  return earlier ? earlier.id : null;
 }
 
 // The stored shape of a new receipt; every path that creates one uses it.

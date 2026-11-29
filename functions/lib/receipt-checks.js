@@ -38,13 +38,14 @@ function checkFlags(receipt, { receivedAt = new Date(), fromPhotos = false } = {
 // Resend check, possible-duplicate check and check marks. Returns
 // { duplicateId } for a resend that must not be saved, otherwise { flags }
 // to save with the receipt. `skipResendCheck`: a retry is the user asking
-// again on purpose.
-async function checkReceipt(receipt, from, { receivedAt, fromPhotos, messageSid, messagePart, skipResendCheck = false } = {}) {
+// again on purpose. `excludeId`: the receipt being re-read, which is not a
+// duplicate of itself.
+async function checkReceipt(receipt, from, { receivedAt, fromPhotos, messageSid, messagePart, skipResendCheck = false, excludeId } = {}) {
   if (!skipResendCheck) {
     const duplicateId = await findDuplicate(receipt, from, { messageSid, messagePart });
     if (duplicateId) return { duplicateId };
   }
-  const possibleDuplicateOf = await findPossibleDuplicate(receipt, from);
+  const possibleDuplicateOf = await findPossibleDuplicate(receipt, from, { excludeId });
   return {
     duplicateId: null,
     flags: {

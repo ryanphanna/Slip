@@ -45,8 +45,8 @@ process.env.GEMINI_API_KEY = process.env.GEMINI_API_KEY || getConfig('GEMINI_API
 initializeAdminApp();
 const db = admin.firestore();
 
-const { parseReceiptFromBase64 } = require('../lib/receipt');
-const { validateReceipt } = require('../lib/validate');
+const { readPhotoReceipt, rereadUpdate } = require('../lib/receipt-pipeline');
+const { EDITABLE_FIELDS } = require('../lib/validate');
 const { downloadImages } = require('../lib/image-store');
 
 const args = process.argv.slice(2);
@@ -58,9 +58,7 @@ if (docIds.length === 0) {
   process.exit(1);
 }
 
-const RECEIPT_FIELDS = ['merchant', 'location', 'date', 'total', 'subtotal', 'tax', 'category',
-  'subCategory', 'currency', 'type', 'isSubscription', 'loyaltyPointsEarned', 'loyaltyPointsBalance',
-  'confidence', 'items'];
+const RECEIPT_FIELDS = [...EDITABLE_FIELDS, 'confidence'];
 
 function diff(before, after) {
   const changes = [];
@@ -97,13 +95,19 @@ async function reparse(docId) {
   const images = await downloadImages(imagePaths);
 
   console.log(`[${docId}] Parsing with Gemini...`);
-  const raw = await parseReceiptFromBase64(images);
-  const receipt = validateReceipt(raw);
-  if (raw.confidence != null) receipt.confidence = raw.confidence;
+  // Same read and checks as a new receipt, judged against when it first
+  // arrived, and never a duplicate of itself.
+  const { receipt, flags } = await readPhotoReceipt(images, existing.from, {
+    receivedAt: existing.createdAt?.toDate?.(),
+    skipResendCheck: true,
+    excludeId: docId,
+  });
 
   const changes = diff(existing, receipt);
+  const marks = Object.keys(flags);
+  if (marks.length > 0) console.log(`[${docId}] Marked for checking: ${marks.join(', ')}`);
 
-  if (changes.length === 0) {
+  if (changes.length === 0 && marks.length === 0) {
     console.log(`[${docId}] No changes — parse result identical to stored data.`);
     return;
   }
@@ -117,7 +121,7 @@ async function reparse(docId) {
   }
 
   await docRef.update({
-    ...receipt,
+    ...rereadUpdate(receipt, flags, admin.firestore.FieldValue.delete()),
     reparsedAt: admin.firestore.FieldValue.serverTimestamp(),
   });
 
