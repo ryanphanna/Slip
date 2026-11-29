@@ -234,7 +234,8 @@ exports.purgeOldFailures = onSchedule(
 
 // Texts the owner (first ALLOWED_PHONES number) when receipt reading looks broken:
 // a failure spike or streak, Gemini key/quota errors, or Twilio webhook errors.
-// Silent when healthy; each problem kind is texted at most once a day.
+// Silent when healthy; each problem kind is texted at most once a day. The
+// owner can turn the texts off in Settings.
 exports.healthAlert = onSchedule(
   { schedule: '0 9,15,21 * * *', timeZone: 'America/Toronto', secrets: [...SCHEDULED_SECRETS, geminiApiKey] },
   async () => {

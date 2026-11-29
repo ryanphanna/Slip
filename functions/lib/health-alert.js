@@ -1,4 +1,6 @@
 const admin = require('firebase-admin');
+const { GEMINI_ACCOUNT_ERROR } = require('./errors');
+const { getSettings } = require('./settings');
 
 // Texts the owner when receipt reading looks broken. Silent when healthy, and
 // each kind of problem is texted at most once per ALERT_REPEAT_MS.
@@ -10,10 +12,6 @@ const FAILURE_STREAK_ALERT = 3;  // this many failures in a row, newest first
 const WEBHOOK_FAILURES_ALERT = 1;
 const STATE_COLLECTION = 'system';
 const STATE_DOC = 'health_alert';
-
-// Gemini SDK errors look like "[429 Too Many Requests] Resource has been exhausted
-// (e.g. check quota)" or "[400 Bad Request] API key not valid".
-const GEMINI_ACCOUNT_ERROR = /\[(401|403|429)\b|quota|RESOURCE_EXHAUSTED|resource has been exhausted|API[_ ]key|PERMISSION_DENIED/i;
 
 const millis = (value) => value?.toMillis?.() ?? (value instanceof Date ? value.getTime() : Number(value) || 0);
 
@@ -98,6 +96,13 @@ async function runHealthAlert({ phone, sendSms, listWebhookFailures, geminiKeyMi
   if (!phone) {
     logger.error('Health check found problems but has no phone to text', { kinds: toSend.map(p => p.kind) });
     return result;
+  }
+
+  // Turned off in Settings: still logged, never texted or marked as sent.
+  const { healthAlertEnabled } = await getSettings(phone);
+  if (healthAlertEnabled === false) {
+    logger.info('Health check found problems; alert texts are off in Settings', { kinds: toSend.map(p => p.kind) });
+    return { ...result, muted: true };
   }
 
   await sendSms(phone, buildAlertText(toSend));

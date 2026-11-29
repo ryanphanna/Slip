@@ -153,7 +153,18 @@ describe('OCR fallback when both models fail', () => {
 
   it('gives up with a clear error when the OCR text is too short', async () => {
     setup(new Error('flash down'), new Error('pro down'), () => Promise.resolve({ response: { text: () => 'blurry' } }));
-    await expect(parseReceiptFromBase64(ONE, 'key')).rejects.toMatchObject({ message: 'OCR text too short for reliable parsing' });
+    await expect(parseReceiptFromBase64(ONE, 'key')).rejects.toMatchObject({ message: 'OCR text too short for reliable parsing (Pro: pro down)' });
+  });
+
+  it('reports a key or quota error as itself, without trying OCR (RYN-903)', async () => {
+    const quota = new Error('[429 Too Many Requests] Resource has been exhausted (e.g. check quota).');
+    const { generateContent } = setup(quota, quota);
+    await expect(parseReceiptFromBase64(ONE, 'key')).rejects.toBe(quota);
+    expect(generateContent).toHaveBeenCalledTimes(2);
+
+    const badKey = new Error('[400 Bad Request] API key not valid. Please pass a valid API key.');
+    setup(badKey, new Error('{not json'));
+    await expect(parseReceiptFromBase64(ONE, 'key')).rejects.toBe(badKey);
   });
 
   it('gives up when the OCR transcription is empty', async () => {

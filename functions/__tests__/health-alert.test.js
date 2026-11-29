@@ -121,6 +121,26 @@ describe('health alert', () => {
     expect(sendSms).toHaveBeenCalledTimes(2);
   });
 
+  it('spots a quota error that the photo reader now records as itself (RYN-903)', () => {
+    const problems = evaluateHealth({ failures: [{ createdAtMs: NOW, error: '[429 Too Many Requests] Resource has been exhausted (e.g. check quota).' }] });
+    expect(problems.map(p => p.kind)).toEqual(['gemini']);
+    const viaOcr = evaluateHealth({ failures: [{ createdAtMs: NOW, error: 'OCR text too short for reliable parsing (Pro: Gemini call timed out after 90000ms)' }] });
+    expect(viaOcr).toEqual([]);
+  });
+
+  it('stays quiet when the owner turned alerts off in Settings (RYN-903)', async () => {
+    put('settings', '14165551234', { healthAlertEnabled: false });
+    failure('f1', 3); failure('f2', 2); failure('f3', 1);
+    const result = await run();
+    expect(sendSms).not.toHaveBeenCalled();
+    expect(result).toMatchObject({ problems: ['failures'], sent: [], muted: true });
+    expect(fake.store.system?.get('health_alert')).toBeUndefined();
+    expect(logger.info).toHaveBeenCalledWith(expect.stringMatching(/off in Settings/), { kinds: ['failures'] });
+
+    put('settings', '14165551234', { healthAlertEnabled: true });
+    expect((await run()).sent).toEqual(['failures']);
+  });
+
   it('does not treat ordinary parse errors as Gemini account errors', () => {
     const problems = evaluateHealth({ failures: [{ createdAtMs: NOW, error: 'OCR text too short for reliable parsing' }] });
     expect(problems).toEqual([]);

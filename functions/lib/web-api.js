@@ -4,6 +4,8 @@ const { CHECK_FIELDS, isFlagged, checkReceipt } = require('./receipt-checks');
 const { saveReceipt, checkRateLimit } = require('./store');
 const { getSettings, updateSettings } = require('./settings');
 const { requireAuth, loadOwnedDoc } = require('./web-auth');
+const { ownerPhone } = require('./allowlist');
+const { normalizePhone } = require('./phones');
 const { downloadImage } = require('./image-store');
 const importTokens = require('./import-tokens');
 const { monthStatsFromDocs, loadAllReceipts, isMonthKey, shiftMonthKey, topMerchants, yearStatsFromDocs, spendingYears, subscriptionsFromDocs } = require('./query');
@@ -341,14 +343,21 @@ async function updateItem(request) {
   return { id, ...snapshot.data(), ...clean };
 }
 
+// Settings plus receivesHealthAlerts, so only the owner (the one number the
+// health alert texts) sees that switch.
+function withAlertOwner(settings, phone) {
+  const { from, updatedAt, ...shown } = settings;
+  return { ...shown, receivesHealthAlerts: Boolean(ownerPhone()) && normalizePhone(phone) === ownerPhone() };
+}
+
 async function getUserSettings(request) {
   const { phone } = requireAuth(request);
-  return getSettings(phone);
+  return withAlertOwner(await getSettings(phone), phone);
 }
 
 async function updateUserSettings(request) {
   const { phone } = requireAuth(request);
-  return updateSettings(phone, request.data?.patch);
+  return withAlertOwner(await updateSettings(phone, request.data?.patch), phone);
 }
 
 async function createImportToken(request) {

@@ -868,11 +868,18 @@ describe('updateItem validation', () => {
 describe('user settings', () => {
   it('returns defaults when no settings doc exists, and persists updates', async () => {
     const defaults = await getUserSettings(AUTH);
-    expect(defaults).toEqual({ monthlyDigestEnabled: true });
+    expect(defaults).toEqual({ monthlyDigestEnabled: true, healthAlertEnabled: true, receivesHealthAlerts: true });
 
     await updateUserSettings({ ...AUTH, data: { patch: { monthlyDigestEnabled: false } } });
     const updated = await getUserSettings(AUTH);
     expect(updated.monthlyDigestEnabled).toBe(false);
+  });
+
+  it('saving one switch returns both, and only the owner gets the alert switch (RYN-903)', async () => {
+    const saved = await updateUserSettings({ ...AUTH, data: { patch: { healthAlertEnabled: false } } });
+    expect(saved).toEqual({ monthlyDigestEnabled: true, healthAlertEnabled: false, receivesHealthAlerts: true });
+    const other = { auth: { uid: 'user-2', token: { phone_number: '+14165559999' } } };
+    expect((await getUserSettings(other)).receivesHealthAlerts).toBe(false);
   });
 });
 

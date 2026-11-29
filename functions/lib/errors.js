@@ -32,6 +32,13 @@ const resourceExhausted = (message) => appError('resource-exhausted', message);
 const rateLimited = (message) => appError('rate-limited', message);
 const conflict = (message) => appError('conflict', message);
 
+// A Gemini error caused by the account, not the receipt: a bad or missing key,
+// no permission, or quota used up. SDK errors look like "[429 Too Many
+// Requests] Resource has been exhausted (e.g. check quota)" or
+// "[400 Bad Request] API key not valid".
+const GEMINI_ACCOUNT_ERROR = /\[(401|403|429)\b|quota|RESOURCE_EXHAUSTED|resource has been exhausted|API[_ ]key|PERMISSION_DENIED/i;
+const isGeminiAccountError = (error) => GEMINI_ACCOUNT_ERROR.test(error?.message || String(error || ''));
+
 // The HttpsError code a callable should report for this error.
 function callableCode(error) {
   return CALLABLE_CODES.includes(error?.code) ? error.code : 'internal';
@@ -50,4 +57,6 @@ module.exports = {
   rateLimited,
   conflict,
   callableCode,
+  GEMINI_ACCOUNT_ERROR,
+  isGeminiAccountError,
 };

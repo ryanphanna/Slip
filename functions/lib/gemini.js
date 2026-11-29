@@ -2,6 +2,7 @@ const { GoogleGenerativeAI } = require('@google/generative-ai');
 const config = require('./config');
 const logger = require('firebase-functions/logger');
 const { localDateString } = require('./validate');
+const { isGeminiAccountError } = require('./errors');
 
 const FLASH_MODEL = 'gemini-flash-latest';
 const PRO_MODEL = 'gemini-pro-latest';
@@ -181,9 +182,13 @@ async function parseReceiptFromBase64(images, apiKey, forcePro = false) {
     try {
       return await parseWithPro(promptParts, apiKey);
     } catch (proErr) {
+      // A key or quota problem fails every model the same way: report it as
+      // itself, so the failure record (and the health alert) shows what broke.
+      const accountErr = [proErr, err].find(isGeminiAccountError);
+      if (accountErr) throw accountErr;
       const ocrText = await extractReceiptTextFromBase64(images, apiKey);
       if (!ocrText || ocrText.length < 40) {
-        const wrapped = new Error('OCR text too short for reliable parsing');
+        const wrapped = new Error(`OCR text too short for reliable parsing (Pro: ${String(proErr?.message || proErr).slice(0, 200)})`);
         wrapped.cause = proErr;
         throw wrapped;
       }

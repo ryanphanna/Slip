@@ -142,8 +142,8 @@ function Inbox({ user }) {
     catch { return false; }
   }
 
-  async function changeDigest(monthlyDigestEnabled) {
-    const updated = await call('updateSettings', { patch: { monthlyDigestEnabled } });
+  async function changeSetting(patch) {
+    const updated = await call('updateSettings', { patch });
     setSettings(updated);
   }
 
@@ -190,7 +190,7 @@ function Inbox({ user }) {
     {ready && view === 'recap' && recapMonth && <RecapView month={recapMonth} version={recapVersion} onBack={closeRecap} onSelect={setSelected} />}
     {ready && view === 'spending' && <SpendingView version={recapVersion} />}
     {ready && view === 'points' && <PointsView version={recapVersion} onSelect={setSelected} />}
-    {ready && view === 'settings' && <SettingsView settings={settings} onDigestChange={changeDigest} />}
+    {ready && view === 'settings' && <SettingsView settings={settings} onSettingChange={changeSetting} />}
     {ready && view === 'receipts' && <ReceiptsView
       receipts={receipts}
       flaggedReceipts={flaggedReceipts}
