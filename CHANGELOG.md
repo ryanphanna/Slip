@@ -11,6 +11,9 @@ All notable changes to this project will be documented in this file.
 - **Delete a receipt**: the receipt panel has Delete receipt, with a confirm step. It removes the receipt and its photo, and a later statement import won't add that card charge back. (RYN-865)
 - **Statement import reads MBNA and Simplii Cash Back Visa**: MBNA Mastercard CSVs and PDFs and Simplii Visa PDFs now import, each account is named from its folder, a balance transfer into chequing counts as a transfer in rather than a card payment, and more restaurants and stores get the right category and name.
 
+### Fixed
+- **Vague web app errors**: opening or saving a receipt or item without an id, or retrying a failure with nothing stored to read, showed a generic server error instead of saying what was wrong. (RYN-878)
+
 ## [1.7.0] — 2026-11-06
 
 ### Added

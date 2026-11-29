@@ -5,18 +5,12 @@ const { saveReceipt, checkRateLimit } = require('./store');
 const { readReceipt, checkReceipt } = require('./receipt-checks');
 const { validateImport, SCHEMA_VERSION } = require('./import-schema');
 const { formatMoney, currencyOf } = require('./money');
+const { invalidArgument, rateLimited, conflict } = require('./errors');
 
 const POSSIBLE_DUPLICATE_WARNING = 'possible duplicate of an earlier receipt';
 const CLAIM_STALE_MS = 2 * 60 * 1000;
 
 const sha = (value) => crypto.createHash('sha256').update(value).digest('hex');
-
-function fail(code, message, details) {
-  const error = new Error(message);
-  error.code = code;
-  if (details) error.details = details;
-  return error;
-}
 
 // Stable hash of the submitted payload (key order independent) so a reused
 // idempotency key with different data is caught instead of silently ignored.
@@ -47,7 +41,7 @@ async function checkTokenRateLimit(from, tokenId) {
 // receipt saved a moment before. The idempotency key still stops real resends.
 async function importReceipt(identity, args, { receivedAt, skipRateLimit = false, skipResendCheck = false } = {}) {
   const { errors, warnings } = validateImport(args);
-  if (errors.length) throw fail('invalid-argument', 'Receipt rejected: ' + errors.join('; '), errors);
+  if (errors.length) throw invalidArgument('Receipt rejected: ' + errors.join('; '), errors);
 
   const { from, tokenId } = identity;
   const db = admin.firestore();
@@ -68,9 +62,9 @@ async function importReceipt(identity, args, { receivedAt, skipRateLimit = false
 
     if (!skipRateLimit) {
       const limit = await checkRateLimit(from);
-      if (limit.exceeded) throw fail('rate-limited', `Rate limit reached (${limit.reason}). Try again later.`);
+      if (limit.exceeded) throw rateLimited(`Rate limit reached (${limit.reason}). Try again later.`);
       if (await checkTokenRateLimit(from, tokenId)) {
-        throw fail('rate-limited', 'This token reached its hourly import limit. Try again later.');
+        throw rateLimited('This token reached its hourly import limit. Try again later.');
       }
     }
 
@@ -83,7 +77,7 @@ async function importReceipt(identity, args, { receivedAt, skipRateLimit = false
       throw err;
     }
   }
-  if (!claimed) throw fail('conflict', 'An import with this idempotencyKey is still in progress. Retry shortly.');
+  if (!claimed) throw conflict('An import with this idempotencyKey is still in progress. Retry shortly.');
 
   try {
     const receipt = readReceipt(args);
@@ -122,10 +116,10 @@ async function importReceipt(identity, args, { receivedAt, skipRateLimit = false
 
 function replay(claimDoc, payloadHash) {
   if (claimDoc.get('payloadHash') !== payloadHash) {
-    throw fail('invalid-argument', 'This idempotencyKey was already used with different receipt data. Use a new key.');
+    throw invalidArgument('This idempotencyKey was already used with different receipt data. Use a new key.');
   }
   const receiptId = claimDoc.get('receiptId');
-  if (!receiptId) throw fail('conflict', 'An import with this idempotencyKey is still in progress. Retry shortly.');
+  if (!receiptId) throw conflict('An import with this idempotencyKey is still in progress. Retry shortly.');
   return {
     receiptId,
     duplicate: Boolean(claimDoc.get('duplicate')),

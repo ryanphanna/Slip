@@ -2,6 +2,7 @@ const { authenticateToken, isWellFormedToken, SCOPE, READ_SCOPE } = require('./i
 const { importReceipt } = require('./import-receipt');
 const { INPUT_SCHEMA } = require('./import-schema');
 const { READ_TOOLS, runReadTool } = require('./mcp-read-tools');
+const { MCP_CODES } = require('./errors');
 
 const MAX_BODY_BYTES = 64 * 1024;
 const PROTOCOL_VERSION = '2025-03-26';
@@ -84,7 +85,7 @@ async function handleMcp({ method, headers, body, rawLength }) {
         const result = await importReceipt(identity, params.arguments);
         return { status: 200, body: rpcResult(id, { ...toolText(JSON.stringify(result)), structuredContent: result }) };
       } catch (err) {
-        const known = ['invalid-argument', 'rate-limited', 'conflict'].includes(err.code);
+        const known = MCP_CODES.includes(err.code);
         return { status: 200, body: rpcResult(id, toolText(known ? err.message : 'Could not save the receipt. Try again later.', true)) };
       }
     }

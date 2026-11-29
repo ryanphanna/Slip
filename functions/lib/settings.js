@@ -1,4 +1,5 @@
 const admin = require('firebase-admin');
+const { invalidArgument } = require('./errors');
 
 const DEFAULT_SETTINGS = { monthlyDigestEnabled: true };
 
@@ -13,9 +14,7 @@ async function getSettings(phone) {
 
 async function updateSettings(phone, patch) {
   if (typeof patch?.monthlyDigestEnabled !== 'boolean') {
-    const error = new Error('monthlyDigestEnabled must be a boolean');
-    error.code = 'invalid-argument';
-    throw error;
+    throw invalidArgument('monthlyDigestEnabled must be a boolean');
   }
   const settings = { monthlyDigestEnabled: patch.monthlyDigestEnabled };
   await admin.firestore().collection('settings').doc(settingsId(phone)).set({

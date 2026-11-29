@@ -11,6 +11,9 @@ const importTokens = require('./import-tokens');
 const { monthStatsFromDocs, loadAllReceipts, isMonthKey, shiftMonthKey, topMerchants } = require('./query');
 const { pointsFromDocs } = require('./loyalty');
 const { removeReceipt } = require('./receipt-delete');
+const {
+  appError, unauthenticated, permissionDenied, invalidArgument, notFound, failedPrecondition, resourceExhausted,
+} = require('./errors');
 
 const EDITABLE_FIELDS = new Set([
   'merchant', 'location', 'date', 'total', 'subtotal', 'tax', 'category',
@@ -24,15 +27,11 @@ const VISIBLE_FAILURE_STATUSES = new Set(['failed', 'pending', '', 'resolved', '
 
 function requireAuth(request) {
   if (!request.auth?.uid || !request.auth.token?.phone_number) {
-    const error = new Error('Authentication required');
-    error.code = 'unauthenticated';
-    throw error;
+    throw unauthenticated('Authentication required');
   }
   // Same ALLOWED_PHONES list the SMS path uses; fails closed if unset.
   if (!isAllowed(request.auth.token.phone_number)) {
-    const error = new Error('This account is not enabled for Slip');
-    error.code = 'permission-denied';
-    throw error;
+    throw permissionDenied('This account is not enabled for Slip');
   }
   return { uid: request.auth.uid, phone: request.auth.token.phone_number };
 }
@@ -89,20 +88,12 @@ async function listReceipts(request) {
 async function getReceipt(request) {
   const { phone } = requireAuth(request);
   const id = String(request.data?.id || '');
-  if (!id) throw new Error('Receipt id is required');
+  if (!id) throw invalidArgument('Receipt id is required');
   const doc = await admin.firestore().collection('receipts').doc(id).get();
   if (!doc.exists || doc.get('from') !== phone) {
-    const error = new Error('Receipt not found');
-    error.code = 'not-found';
-    throw error;
+    throw notFound('Receipt not found');
   }
   return serializeDoc(doc);
-}
-
-function invalidArgument(message) {
-  const error = new Error(message);
-  error.code = 'invalid-argument';
-  return error;
 }
 
 // Check marks in an edit: each may only be cleared (sent as null), never set.
@@ -132,13 +123,11 @@ function explanationText(patch) {
 async function updateReceipt(request) {
   const { phone } = requireAuth(request);
   const id = String(request.data?.id || '');
-  if (!id) throw new Error('Receipt id is required');
+  if (!id) throw invalidArgument('Receipt id is required');
   const ref = admin.firestore().collection('receipts').doc(id);
   const snapshot = await ref.get();
   if (!snapshot.exists || snapshot.get('from') !== phone) {
-    const error = new Error('Receipt not found');
-    error.code = 'not-found';
-    throw error;
+    throw notFound('Receipt not found');
   }
 
   const rawPatch = request.data?.patch;
@@ -168,9 +157,7 @@ async function deleteReceipt(request) {
   const db = admin.firestore();
   const doc = await db.collection('receipts').doc(id).get();
   if (!doc.exists || doc.get('from') !== phone) {
-    const error = new Error('Receipt not found');
-    error.code = 'not-found';
-    throw error;
+    throw notFound('Receipt not found');
   }
   await removeReceipt(db, id, doc.data());
   return { id, deleted: true };
@@ -181,9 +168,7 @@ async function getReceiptImageUrls(request) {
   const id = String(request.data?.id || '');
   const doc = await admin.firestore().collection('receipts').doc(id).get();
   if (!doc.exists || doc.get('from') !== phone) {
-    const error = new Error('Receipt not found');
-    error.code = 'not-found';
-    throw error;
+    throw notFound('Receipt not found');
   }
 
   const bucket = admin.storage().bucket();
@@ -227,9 +212,7 @@ async function getMonthlyRecap(request) {
   const { phone } = requireAuth(request);
   const monthKey = request.data?.month;
   if (!isMonthKey(monthKey)) {
-    const error = new Error('Month must look like 2026-09');
-    error.code = 'invalid-argument';
-    throw error;
+    throw invalidArgument('Month must look like 2026-09');
   }
   const snapshots = await loadAllReceipts(phone);
   const all = snapshots.map((doc) => ({ id: doc.id, ...doc.data() }));
@@ -285,9 +268,7 @@ async function getProcessingFailureImageUrls(request) {
   const id = String(request.data?.id || '');
   const doc = await admin.firestore().collection('processing_failures').doc(id).get();
   if (!doc.exists || doc.get('from') !== phone) {
-    const error = new Error('Processing failure not found');
-    error.code = 'not-found';
-    throw error;
+    throw notFound('Processing failure not found');
   }
   const bucket = admin.storage().bucket();
   const urls = await loadImageUrls(bucket, doc.get('imagePaths') || []);
@@ -296,12 +277,6 @@ async function getProcessingFailureImageUrls(request) {
 
 const RETRY_CLAIM_STALE_MS = 3 * 60 * 1000;
 
-function retryError(code, message) {
-  const error = new Error(message);
-  error.code = code;
-  return error;
-}
-
 // Atomically claims a failure for retry: rejects already-recovered or
 // in-flight failures and enforces the per-account hourly retry limit, so
 // repeated or concurrent calls cannot trigger extra Gemini calls.
@@ -309,24 +284,24 @@ async function claimRetry(db, failureRef, phone) {
   const limitRef = db.collection('retry_limits').doc(settingsId(phone));
   return db.runTransaction(async (tx) => {
     const failure = await tx.get(failureRef);
-    if (!failure.exists || failure.get('from') !== phone) throw retryError('not-found', 'Processing failure not found');
+    if (!failure.exists || failure.get('from') !== phone) throw notFound('Processing failure not found');
     const status = failure.get('status');
-    if (status === 'recovered') throw retryError('failed-precondition', 'This receipt was already recovered');
-    if (status === 'resolved') throw retryError('failed-precondition', 'This item was already resolved');
+    if (status === 'recovered') throw failedPrecondition('This receipt was already recovered');
+    if (status === 'resolved') throw failedPrecondition('This item was already resolved');
     const startedAt = failure.get('retryStartedAt')?.toMillis?.() || 0;
     if (status === 'retrying' && Date.now() - startedAt < RETRY_CLAIM_STALE_MS) {
-      throw retryError('failed-precondition', 'A retry for this receipt is already in progress');
+      throw failedPrecondition('A retry for this receipt is already in progress');
     }
     const paths = failure.get('imagePaths') || [];
     const sourceText = typeof failure.get('sourceText') === 'string' ? failure.get('sourceText').trim() : '';
-    if (paths.length === 0 && !sourceText) throw new Error('This failure has no stored image or text to retry');
+    if (paths.length === 0 && !sourceText) throw invalidArgument('This failure has no stored image or text to retry');
 
     const limit = await tx.get(limitRef);
     const windowStart = limit.exists ? limit.get('windowStart') || 0 : 0;
     const inWindow = Date.now() - windowStart < config.RETRY_RATE_LIMIT_WINDOW_MS;
     const count = inWindow && limit.exists ? limit.get('count') || 0 : 0;
     if (count >= config.RETRY_RATE_LIMIT_PER_HOUR) {
-      throw retryError('resource-exhausted', 'Too many retries. Try again later.');
+      throw resourceExhausted('Too many retries. Try again later.');
     }
     const claimWindowStart = inWindow && limit.exists ? windowStart : Date.now();
     tx.set(limitRef, { from: phone, windowStart: claimWindowStart, count: count + 1 });
@@ -358,7 +333,7 @@ async function claimRetry(db, failureRef, phone) {
 async function retryProcessing(request) {
   const { phone } = requireAuth(request);
   const id = String(request.data?.id || '');
-  if (!id) throw retryError('invalid-argument', 'Failure id is required');
+  if (!id) throw invalidArgument('Failure id is required');
   const db = admin.firestore();
   const failureRef = db.collection('processing_failures').doc(id);
   const { paths, sourceText, token, messageSid, messagePart, previousStatus, receivedAt, limitRef, windowStart } = await claimRetry(db, failureRef, phone);
@@ -406,13 +381,13 @@ async function retryProcessing(request) {
       }));
       raw = await parseReceiptFromBase64(images, undefined, isFirstReceipt);
       // Never save a blank receipt; the failure stays open to retry again.
-      if (photoReadNothing(raw)) throw retryError('nothing-read', "Still couldn't read anything from these photos");
+      if (photoReadNothing(raw)) throw appError('nothing-read', "Still couldn't read anything from these photos");
     } else {
       // Text-only failure: re-parse the pasted text through the same text path SMS uses.
       raw = await parseReceiptFromText(sourceText, isFirstReceipt);
       const extractedNothing = raw.merchant == null && raw.total == null
         && (!Array.isArray(raw.items) || raw.items.length === 0);
-      if (extractedNothing) throw retryError('not-a-receipt', "That text didn't look like a receipt");
+      if (extractedNothing) throw appError('not-a-receipt', "That text didn't look like a receipt");
     }
     receipt = readReceipt(raw);
     ({ flags } = await checkReceipt(receipt, phone, { receivedAt, fromPhotos: paths.length > 0, skipResendCheck: true }));
@@ -422,12 +397,12 @@ async function retryProcessing(request) {
       // close the failure instead of leaving it retryable. The Gemini call was
       // made, so the rate-limit slot stays used.
       await release({ refund: false, status: 'resolved', extra: { resolution: 'not-a-receipt' } });
-      throw retryError('failed-precondition', error.message);
+      throw failedPrecondition(error.message);
     }
     if (error.code === 'nothing-read') {
       // The reader ran, so the rate-limit slot stays used.
       await release({ refund: false });
-      throw retryError('failed-precondition', error.message);
+      throw failedPrecondition(error.message);
     }
     await release({ refund: true });
     throw error;
@@ -438,7 +413,7 @@ async function retryProcessing(request) {
     await db.runTransaction(async (tx) => {
       const current = await tx.get(failureRef);
       if (current.get('status') !== 'retrying' || current.get('retryToken') !== token) {
-        throw retryError('failed-precondition', 'This retry was superseded');
+        throw failedPrecondition('This retry was superseded');
       }
       tx.set(receiptRef, receiptRecord(receipt, phone, messageSid, paths, {
         ...flags,
@@ -469,9 +444,7 @@ async function importTargetReceipts(request) {
   const { uid, phone } = requireAuth(request);
   const records = request.data?.receipts;
   if (!Array.isArray(records) || records.length === 0 || records.length > 100) {
-    const error = new Error('Provide between 1 and 100 Target receipts');
-    error.code = 'invalid-argument';
-    throw error;
+    throw invalidArgument('Provide between 1 and 100 Target receipts');
   }
 
   const db = admin.firestore();
@@ -479,9 +452,7 @@ async function importTargetReceipts(request) {
   const skipped = [];
   for (const record of records) {
     if (String(record.merchant || '').trim().toLowerCase() !== 'target' || !record.sourceOrderId) {
-      const error = new Error('Each import record must be a Target receipt with a sourceOrderId');
-      error.code = 'invalid-argument';
-      throw error;
+      throw invalidArgument('Each import record must be a Target receipt with a sourceOrderId');
     }
     const existing = await db.collection('receipts')
       .where('from', '==', phone)
@@ -559,13 +530,11 @@ async function listItems(request) {
 async function updateItem(request) {
   const { phone } = requireAuth(request);
   const id = String(request.data?.id || '').trim();
-  if (!id) throw new Error('Item id is required');
+  if (!id) throw invalidArgument('Item id is required');
   const ref = admin.firestore().collection('items').doc(id);
   const snapshot = await ref.get();
   if (!snapshot.exists || snapshot.get('from') !== phone) {
-    const error = new Error('Item not found');
-    error.code = 'not-found';
-    throw error;
+    throw notFound('Item not found');
   }
   const clean = normalizeItemPatch(request.data?.patch);
   await ref.set({ ...clean, updatedAt: admin.firestore.FieldValue.serverTimestamp() }, { merge: true });

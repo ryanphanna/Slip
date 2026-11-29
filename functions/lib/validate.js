@@ -1,6 +1,7 @@
 const config = require('./config');
 
 const { VALID_CATEGORIES } = require('./categories');
+const { invalidArgument } = require('./errors');
 const VALID_TYPES = ['purchase', 'refund'];
 
 function normalizeMerchant(name) {
@@ -150,21 +151,15 @@ function isValidDate(val) {
   return typeof val === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(val);
 }
 
-function editError(message) {
-  const error = new Error(message);
-  error.code = 'invalid-argument';
-  return error;
-}
-
 // Strict number for edits: real numbers or plain numeric strings only. Never
 // parseFloat-truncates ("1,234.50" would otherwise become 1). Empty -> null.
 function strictAmount(val, label, { allowNull = true } = {}) {
   if (val === null || val === undefined || (typeof val === 'string' && val.trim() === '')) {
-    if (!allowNull) throw editError(`${label} is required`);
+    if (!allowNull) throw invalidArgument(`${label} is required`);
     return null;
   }
   const n = typeof val === 'number' ? val : (/^-?\d+(\.\d+)?$/.test(String(val).trim()) ? Number(String(val).trim()) : NaN);
-  if (!Number.isFinite(n)) throw editError(`${label} must be a number like 1234.50`);
+  if (!Number.isFinite(n)) throw invalidArgument(`${label} must be a number like 1234.50`);
   return n;
 }
 
@@ -174,20 +169,20 @@ function strictAmount(val, label, { allowNull = true } = {}) {
 function normalizeEditPatch(patch) {
   const out = { ...patch };
   if ('date' in out && out.date !== null && out.date !== '' && !isRealDate(out.date)) {
-    throw editError('Date must be a real date like 2026-03-14');
+    throw invalidArgument('Date must be a real date like 2026-03-14');
   }
   if ('date' in out && (out.date === '' || out.date === null)) out.date = null;
   if ('currency' in out && !(typeof out.currency === 'string' && /^[A-Z]{3}$/.test(out.currency))) {
-    throw editError('Currency must be a 3-letter code like CAD');
+    throw invalidArgument('Currency must be a 3-letter code like CAD');
   }
-  if ('type' in out && !VALID_TYPES.includes(out.type)) throw editError('Type must be purchase or refund');
+  if ('type' in out && !VALID_TYPES.includes(out.type)) throw invalidArgument('Type must be purchase or refund');
   if ('total' in out) out.total = strictAmount(out.total, 'Total', { allowNull: false });
   if ('subtotal' in out) out.subtotal = strictAmount(out.subtotal, 'Subtotal');
   if ('tax' in out) out.tax = strictAmount(out.tax, 'Tax');
   if ('items' in out) {
-    if (!Array.isArray(out.items)) throw editError('Items must be a list');
+    if (!Array.isArray(out.items)) throw invalidArgument('Items must be a list');
     out.items = out.items.map((item, i) => {
-      if (!item || typeof item !== 'object') throw editError(`Item ${i + 1} is invalid`);
+      if (!item || typeof item !== 'object') throw invalidArgument(`Item ${i + 1} is invalid`);
       const next = { ...item, price: strictAmount(item.price, `Item ${i + 1} price`) };
       for (const key of ['unitPrice', 'lineTotal']) {
         if (item[key] != null && item[key] !== '') next[key] = strictAmount(item[key], `Item ${i + 1} ${key}`);
@@ -195,7 +190,7 @@ function normalizeEditPatch(patch) {
       }
       if (item.quantity !== undefined && item.quantity !== null && item.quantity !== '') {
         const q = strictAmount(item.quantity, `Item ${i + 1} quantity`);
-        if (!Number.isInteger(q) || q < 1) throw editError(`Item ${i + 1} quantity must be a whole number of 1 or more`);
+        if (!Number.isInteger(q) || q < 1) throw invalidArgument(`Item ${i + 1} quantity must be a whole number of 1 or more`);
         next.quantity = q;
       } else {
         delete next.quantity;
@@ -212,24 +207,24 @@ const ITEM_STRING_LIMITS = { name: 200, publicName: 200, itemNumber: 64, upc: 32
 // rejected with 'invalid-argument' instead of being stored.
 function normalizeItemPatch(patch) {
   if (patch === undefined || patch === null) return {};
-  if (typeof patch !== 'object' || Array.isArray(patch)) throw editError('patch must be an object');
+  if (typeof patch !== 'object' || Array.isArray(patch)) throw invalidArgument('patch must be an object');
   const allowed = [...Object.keys(ITEM_STRING_LIMITS), 'category', 'verified'];
   const out = {};
   for (const key of allowed) {
     if (!(key in patch)) continue;
     const value = patch[key];
     if (key === 'verified') {
-      if (typeof value !== 'boolean') throw editError('verified must be true or false');
+      if (typeof value !== 'boolean') throw invalidArgument('verified must be true or false');
       out.verified = value;
     } else if (key === 'category') {
-      if (!VALID_CATEGORIES.includes(value)) throw editError(`category must be one of: ${VALID_CATEGORIES.join(', ')}`);
+      if (!VALID_CATEGORIES.includes(value)) throw invalidArgument(`category must be one of: ${VALID_CATEGORIES.join(', ')}`);
       out.category = value;
     } else {
-      if (typeof value !== 'string') throw editError(`${key} must be text`);
+      if (typeof value !== 'string') throw invalidArgument(`${key} must be text`);
       const trimmed = value.trim();
-      if (trimmed.length > ITEM_STRING_LIMITS[key]) throw editError(`${key} must be at most ${ITEM_STRING_LIMITS[key]} characters`);
-      if (key === 'name' && !trimmed) throw editError('name cannot be empty');
-      if (key === 'productUrl' && trimmed && !/^https?:\/\/\S+$/i.test(trimmed)) throw editError('productUrl must start with http:// or https://');
+      if (trimmed.length > ITEM_STRING_LIMITS[key]) throw invalidArgument(`${key} must be at most ${ITEM_STRING_LIMITS[key]} characters`);
+      if (key === 'name' && !trimmed) throw invalidArgument('name cannot be empty');
+      if (key === 'productUrl' && trimmed && !/^https?:\/\/\S+$/i.test(trimmed)) throw invalidArgument('productUrl must start with http:// or https://');
       out[key] = trimmed;
     }
   }

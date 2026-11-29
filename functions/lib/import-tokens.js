@@ -1,6 +1,7 @@
 const admin = require('firebase-admin');
 const crypto = require('node:crypto');
 const { isAllowed } = require('./allowlist');
+const { invalidArgument, notFound } = require('./errors');
 
 const TOKEN_PREFIX = 'slip_pat_';
 // Import tokens can only add receipts; read tokens can only look them up.
@@ -28,12 +29,6 @@ function publicId(hash) {
   return hash.slice(0, 16);
 }
 
-function fail(code, message) {
-  const error = new Error(message);
-  error.code = code;
-  return error;
-}
-
 // Only the SHA-256 hash is stored (doc id). The raw token is returned once.
 // `access` is what the web app sends: 'read' makes a read-only token, anything
 // else an import token, so no arbitrary scope string is ever stored.
@@ -43,7 +38,7 @@ async function createToken({ from, uid, label, access }) {
   const db = admin.firestore();
   const existing = await db.collection('import_tokens').where('from', '==', from).get();
   if (existing.docs.filter((d) => !d.get('revokedAt')).length >= MAX_ACTIVE_TOKENS) {
-    throw fail('invalid-argument', `You can have at most ${MAX_ACTIVE_TOKENS} active tokens. Revoke one first.`);
+    throw invalidArgument(`You can have at most ${MAX_ACTIVE_TOKENS} active tokens. Revoke one first.`);
   }
   const token = `${TOKEN_PREFIX}${crypto.randomBytes(32).toString('base64url')}`;
   const hash = hashToken(token);
@@ -76,7 +71,7 @@ async function listTokens(from) {
 async function revokeToken(from, id) {
   const snapshot = await admin.firestore().collection('import_tokens').where('from', '==', from).get();
   const match = snapshot.docs.find((doc) => publicId(doc.id) === String(id));
-  if (!match) throw fail('not-found', 'Token not found');
+  if (!match) throw notFound('Token not found');
   await match.ref.set({ revokedAt: admin.firestore.FieldValue.serverTimestamp() }, { merge: true });
   return { id: String(id), revoked: true };
 }

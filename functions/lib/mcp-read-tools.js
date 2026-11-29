@@ -9,6 +9,7 @@ const { pointsFromDocs } = require('./loyalty');
 const { formatMoney, alsoSpentLine, DEFAULT_CURRENCY, currencyOf } = require('./money');
 const { resolveCategory, VALID_CATEGORIES } = require('./categories');
 const { normalizeMerchant } = require('./validate');
+const { invalidArgument } = require('./errors');
 
 const SEARCH_DEFAULT_LIMIT = 10;
 const SEARCH_MAX_LIMIT = 50;
@@ -53,12 +54,6 @@ const READ_TOOLS = [
   },
 ];
 
-function invalid(message) {
-  const error = new Error(message);
-  error.code = 'invalid-argument';
-  return error;
-}
-
 async function receiptData(from) {
   return (await loadAllReceipts(from)).map((doc) => ({ id: doc.id, ...doc.data() }));
 }
@@ -68,7 +63,7 @@ const otherCurrencies = (byCurrency) => Object.fromEntries(Object.entries(byCurr
 
 async function monthlySpending(from, args = {}) {
   const monthKey = args.month == null ? dateKey(new Date()).slice(0, 7) : args.month;
-  if (!isMonthKey(monthKey)) throw invalid('month must look like 2026-09');
+  if (!isMonthKey(monthKey)) throw invalidArgument('month must look like 2026-09');
   const { docs, total, categories, count, byCurrency } = monthStatsFromDocs(await receiptData(from), monthKey);
   const data = {
     month: monthKey,
@@ -108,13 +103,13 @@ function receiptSummary(doc) {
 
 async function searchReceipts(from, args = {}) {
   const { query, startDate, endDate, category, limit } = args;
-  if (query != null && typeof query !== 'string') throw invalid('query must be text');
-  if (startDate != null && !(typeof startDate === 'string' && DAY.test(startDate))) throw invalid('startDate must look like 2026-09-01');
-  if (endDate != null && !(typeof endDate === 'string' && DAY.test(endDate))) throw invalid('endDate must look like 2026-09-30');
+  if (query != null && typeof query !== 'string') throw invalidArgument('query must be text');
+  if (startDate != null && !(typeof startDate === 'string' && DAY.test(startDate))) throw invalidArgument('startDate must look like 2026-09-01');
+  if (endDate != null && !(typeof endDate === 'string' && DAY.test(endDate))) throw invalidArgument('endDate must look like 2026-09-30');
   let wanted = null;
   if (category != null) {
     wanted = resolveCategory(category);
-    if (!wanted) throw invalid(`Unknown category. Use one of: ${VALID_CATEGORIES.join(', ')}`);
+    if (!wanted) throw invalidArgument(`Unknown category. Use one of: ${VALID_CATEGORIES.join(', ')}`);
   }
   const max = Math.min(Math.max(Math.floor(Number(limit)) || SEARCH_DEFAULT_LIMIT, 1), SEARCH_MAX_LIMIT);
   const needle = (query || '').trim().slice(0, QUERY_MAX_LENGTH).toLowerCase();
@@ -179,7 +174,7 @@ const HANDLERS = {
 
 // Returns { text, data } for a read tool. Throws invalid-argument for bad input.
 async function runReadTool(name, from, args) {
-  if (args != null && (typeof args !== 'object' || Array.isArray(args))) throw invalid('arguments must be an object');
+  if (args != null && (typeof args !== 'object' || Array.isArray(args))) throw invalidArgument('arguments must be an object');
   return HANDLERS[name](from, args || {});
 }
 

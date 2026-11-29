@@ -101,6 +101,19 @@ describe('bad input', () => {
     await expect(webApi.retryProcessing({ ...ME, data: {} })).rejects.toMatchObject({ code: 'invalid-argument' });
   });
 
+  // These used to be plain Errors, which the callable wrapper reported as 'internal'.
+  it('reports a missing id as invalid-argument, not internal', async () => {
+    await expect(webApi.getReceipt({ ...ME, data: {} })).rejects.toMatchObject({ code: 'invalid-argument' });
+    await expect(webApi.updateReceipt({ ...ME, data: { patch: {} } })).rejects.toMatchObject({ code: 'invalid-argument' });
+    await expect(webApi.updateItem({ ...ME, data: { id: '   ' } })).rejects.toMatchObject({ code: 'invalid-argument' });
+  });
+
+  it('reports a failure with nothing stored to retry as invalid-argument', async () => {
+    seed('processing_failures', 'empty', { from: '+14165551234', imagePaths: [], status: 'failed' });
+    await expect(webApi.retryProcessing({ ...ME, data: { id: 'empty' } }))
+      .rejects.toMatchObject({ code: 'invalid-argument', message: 'This failure has no stored image or text to retry' });
+  });
+
   it('missing data object is handled like empty input (no crash)', async () => {
     await expect(webApi.getReceipt({ ...ME })).rejects.toThrow('Receipt id is required');
     await expect(webApi.listReceipts({ ...ME })).resolves.toMatchObject({ receipts: [] });

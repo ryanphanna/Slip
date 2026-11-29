@@ -36,6 +36,7 @@ const { purgeOldFailures } = require('./lib/retention');
 const { runHealthAlert } = require('./lib/health-alert');
 const { checkWebhookHealth } = require('./lib/webhook-health');
 const config = require('./lib/config');
+const { callableCode } = require('./lib/errors');
 
 const oops = () => config.ERROR_OPENERS[Math.floor(Math.random() * config.ERROR_OPENERS.length)];
 
@@ -384,10 +385,7 @@ function callable(handler, options = {}) {
     try {
       return await handler(request);
     } catch (error) {
-      const code = ['unauthenticated', 'not-found', 'invalid-argument', 'permission-denied', 'failed-precondition', 'resource-exhausted'].includes(error.code)
-        ? error.code
-        : 'internal';
-      throw new HttpsError(code, error.message || 'Request failed');
+      throw new HttpsError(callableCode(error), error.message || 'Request failed');
     }
   };
   return onCall({ ...options, secrets: [allowedPhonesSecret] }, wrapped);
