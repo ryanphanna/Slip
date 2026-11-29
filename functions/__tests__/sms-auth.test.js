@@ -72,6 +72,8 @@ jest.mock('../lib/budget', () => ({
   getCategoryBudgetStatus: jest.fn(),
   getBudgetReport: jest.fn(),
   getBudgetStatus: jest.fn(),
+  // The real input check, shared with the web app's budget setting.
+  checkBudgetInput: jest.requireActual('../lib/budget').checkBudgetInput,
 }));
 
 const { sms } = require('../index');
