@@ -119,6 +119,20 @@ export function chargeLabel(charge) {
   return parts.length ? `Card charge ${parts.join(', ')}` : '';
 }
 
+// The card or bank line saved on a receipt by the statement import
+// (RYN-868): "Amex Cobalt · Nov 2, 2026 · $51.13" plus the statement's own
+// description. Saved accounts carry no card number; any long number is cut
+// to its last 4 digits in case one slips through.
+export function statementCharge(statement) {
+  if (!statement) return null;
+  const account = String(statement.account || '').replace(/\d{5,}/g, (digits) => `…${digits.slice(-4)}`).trim();
+  const value = typeof statement.amount === 'string' && statement.amount.trim() ? Number(statement.amount) : statement.amount;
+  const amount = Number.isFinite(value) ? formatMoney(value) : '';
+  const line = [account, statement.date ? formatPurchaseDate(statement.date) : '', amount].filter(Boolean).join(' · ');
+  const description = String(statement.description || '');
+  return line || description ? { line, description } : null;
+}
+
 // Plain reasons for a flagged receipt, one per mark.
 export function flagReasons(receipt) {
   const statement = receipt.statementReview;

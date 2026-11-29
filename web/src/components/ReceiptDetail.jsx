@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { call } from '../firebase.js';
-import { amountOrNull, CHECK_FIELDS, flagReasons, formatMoney, formatPurchaseDate, hasDistinctPublicName, isFlagged } from '../format.js';
+import { amountOrNull, CHECK_FIELDS, flagReasons, formatMoney, formatPurchaseDate, hasDistinctPublicName, isFlagged, statementCharge } from '../format.js';
 
 const CURRENCIES = [
   ['CAD', 'Canadian dollar'],
@@ -111,6 +111,7 @@ export default function ReceiptDetail({ receipt, onClose, onSaved, onDeleted, on
   }
 
   const flagged = isFlagged(receipt);
+  const charge = statementCharge(receipt.statement);
   const explained = Boolean(receipt.explanation?.text);
   const flagPanel = flagged && <section className="flag-panel">
     {explained
@@ -175,6 +176,11 @@ export default function ReceiptDetail({ receipt, onClose, onSaved, onDeleted, on
       <div><small>Category</small><strong>{receipt.category || 'Other'}</strong></div>
       <div><small>Items</small><strong>{(receipt.items || []).length}</strong></div>
       <div><small>Type</small><strong>{receipt.type === 'refund' ? 'Refund' : 'Purchase'}</strong></div>
+      {charge && <div className="statement-charge">
+        <small>Card charge</small>
+        <strong>{charge.line}</strong>
+        {charge.description && <small>{charge.description}</small>}
+      </div>}
     </div>
     <div className="read-only-items">
       {(receipt.items || []).map((item, index) => <div className="read-only-item" key={`${item.name}-${index}`}>

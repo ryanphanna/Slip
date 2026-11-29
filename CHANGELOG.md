@@ -9,6 +9,7 @@ All notable changes to this project will be documented in this file.
 - **A text when receipt reading breaks**: three times a day Slip checks for a run of failed receipts, Gemini key or quota errors, and texts Twilio couldn't deliver to Slip, and texts the owner only if something is wrong, at most once a day per problem.
 - **Export receipts to CSV**: Export CSV on the Receipts list downloads every receipt matching the current search and filters, not just the ones loaded, ready to open in Excel or Sheets. Transfer and Income show in the category column. (RYN-864)
 - **Delete a receipt**: the receipt panel has Delete receipt, with a confirm step. It removes the receipt and its photo, and a later statement import won't add that card charge back. (RYN-865)
+- **See the card charge on a receipt**: the receipt panel shows the card or bank line a statement import matched to it, with the account, date, amount and the statement's description. (RYN-868)
 - **Statement import reads MBNA and Simplii Cash Back Visa**: MBNA Mastercard CSVs and PDFs and Simplii Visa PDFs now import, each account is named from its folder, a balance transfer into chequing counts as a transfer in rather than a card payment, and more restaurants and stores get the right category and name.
 
 ### Fixed

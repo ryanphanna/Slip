@@ -4,7 +4,7 @@
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 import { test } from 'node:test';
-import { CATEGORIES, CHECK_FIELDS, isFlagged } from './format.js';
+import { CATEGORIES, CHECK_FIELDS, isFlagged, statementCharge } from './format.js';
 
 const require = createRequire(import.meta.url);
 const server = {
@@ -35,4 +35,13 @@ test('isFlagged agrees with the server for every check mark', () => {
   for (const receipt of cases) {
     assert.equal(isFlagged(receipt), server.isFlagged(receipt), JSON.stringify(receipt));
   }
+});
+
+test('statementCharge shows the account, date, amount and description, never a long number', () => {
+  assert.equal(statementCharge(null), null);
+  assert.equal(statementCharge({}), null);
+  const charge = statementCharge({ account: 'Amex Cobalt', date: '2025-06-21', amount: 51.13, description: 'LAMAISONSIMONS' });
+  assert.equal(charge.line, 'Amex Cobalt · June 21, 2025 · $51.13');
+  assert.equal(charge.description, 'LAMAISONSIMONS');
+  assert.equal(statementCharge({ account: 'Visa 4520123498761234', amount: '9.5' }).line, 'Visa …1234 · $9.50');
 });

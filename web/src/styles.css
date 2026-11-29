@@ -1138,6 +1138,11 @@ button:hover {
   font-size: 1rem;
 }
 
+/* The matched card or bank line (RYN-868) */
+.summary-grid .statement-charge {
+  grid-column: 1 / -1;
+}
+
 .read-only-items {
   display: grid;
   gap: .1rem;
