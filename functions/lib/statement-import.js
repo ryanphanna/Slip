@@ -11,9 +11,9 @@ const { normalizeMerchant } = require('./validate');
 const { validateImport } = require('./import-schema');
 const { VALID_CATEGORIES } = require('./categories');
 const { statementWords, receiptWords, sharesStatementWord } = require('./store-match');
+const { round2 } = require('./money');
 
 const sha = (value) => crypto.createHash('sha256').update(value).digest('hex');
-const cents = (n) => Math.round(n * 100) / 100;
 const close = (a, b) => Math.abs(a - b) < 0.005;
 const day = (date) => Date.parse(`${date}T00:00:00Z`) / 86400000;
 const dayGap = (a, b) => Math.abs(day(a) - day(b));
@@ -350,7 +350,7 @@ function assignKeys(transactions, rules = []) {
   const keys = new Map();
   for (const t of transactions) {
     const bucket = t.bucket || classify(t, rules);
-    const parts = [label(t.account), t.date, cents(t.amount).toFixed(2), lineText(t)];
+    const parts = [label(t.account), t.date, round2(t.amount).toFixed(2), lineText(t)];
     if (['transfer', 'income'].includes(bucket)) parts.unshift('xfer');
     const base = parts.join('|');
     const n = (seen.get(base) || 0) + 1;
@@ -362,12 +362,12 @@ function assignKeys(transactions, rules = []) {
 
 // The statement field saved on entries and matched receipts.
 function statementField(t) {
-  return { account: label(t.account), date: t.date, amount: cents(t.amount), description: String(t.description || lineText(t)).slice(0, 120) };
+  return { account: label(t.account), date: t.date, amount: round2(t.amount), description: String(t.description || lineText(t)).slice(0, 120) };
 }
 
 // One importReceipt payload for a charge.
 function entryFor(t, bucket, { rule, learned, key }) {
-  const amount = cents(t.amount);
+  const amount = round2(t.amount);
   const text = lineText(t);
   let merchant;
   let category;
@@ -439,7 +439,7 @@ function planEntries(transactions, { docs = [], matches = [], unclear = [], rule
     if (inSlip.has(t)) { skipped.alreadyInSlip++; continue; }
     if (taken.has(t)) { skipped.matched++; continue; }
     if (!ADDED_BUCKETS.includes(bucket)) { skipped.unknown++; continue; }
-    if (!t.date || Math.abs(cents(t.amount)) < 0.005) { skipped.zero++; continue; }
+    if (!t.date || Math.abs(round2(t.amount)) < 0.005) { skipped.zero++; continue; }
     const key = keyOf.get(t);
     if (existingKeys.has(key)) { skipped.keyUsed++; continue; }
     const args = entryFor(t, bucket, { rule: findRule(t, rules), learned, key });

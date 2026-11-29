@@ -18,6 +18,7 @@
 const fs = require('fs');
 const path = require('path');
 const { listFiles, readStatementFiles, monthsBetween, monthOf } = require('../lib/statement-files');
+const { round2 } = require('../lib/money');
 
 const args = process.argv.slice(2);
 const option = (name) => (args.includes(name) ? args[args.indexOf(name) + 1] : null);
@@ -46,7 +47,6 @@ const NOTION_GAPS = {
 const inGap = (t) => (NOTION_GAPS[t.account] || []).some(([from, to]) => (!from || t.date >= from) && (!to || t.date <= to));
 
 const accounts = accountsFile ? JSON.parse(fs.readFileSync(accountsFile, 'utf8')) : {};
-const cents = (n) => Math.round(n * 100) / 100;
 
 function main() {
   const files = folders.flatMap((folder) => listFiles(folder));
@@ -102,7 +102,7 @@ function main() {
     const key = `${t.account}|${t.date.slice(0, 4)}|${t.kind}`;
     const row = totals[key] = totals[key] || { account: t.account, year: t.date.slice(0, 4), kind: t.kind, count: 0, amount: 0 };
     row.count += 1;
-    row.amount = cents(row.amount + t.amount);
+    row.amount = round2(row.amount + t.amount);
   }
 
   const failed = inventory.filter((e) => e.reconciliation && !e.reconciliation.ok)

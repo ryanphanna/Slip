@@ -4,6 +4,7 @@
 // keeps account or card numbers: accounts are named by label only.
 
 const { parse: parseCsvText } = require('csv-parse/sync');
+const { round2 } = require('./money');
 
 const MONTHS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
 const CURRENCIES = {
@@ -11,11 +12,10 @@ const CURRENCIES = {
   'MEXICAN PESO': 'MXN', 'JAPANESE YEN': 'JPY', 'AUSTRALIAN DOLLAR': 'AUD', 'SWISS FRANC': 'CHF',
 };
 
-const cents = (n) => Math.round(n * 100) / 100;
 const pad = (n) => String(n).padStart(2, '0');
 const monthIndex = (name) => MONTHS.indexOf(String(name).slice(0, 3).toLowerCase());
 const close = (a, b) => Math.abs(a - b) < 0.005;
-const sum = (list) => cents(list.reduce((total, n) => total + n, 0));
+const sum = (list) => round2(list.reduce((total, n) => total + n, 0));
 
 // "1,234.56", "-1,234.56", "$1,234.56", "-$1,234.56" or "1,234.56-" -> number.
 function parseAmount(text) {
@@ -137,7 +137,7 @@ function makeTransaction(fields) {
     description: scrub(fields.description),
     merchant: fields.merchant != null ? splitMerchant(fields.merchant).merchant : merchant,
     location: fields.location != null ? fields.location : location,
-    amount: cents(fields.amount),
+    amount: round2(fields.amount),
     currency: 'CAD',
     foreignAmount: fields.foreignAmount ?? null,
     foreignCurrency: fields.foreignCurrency ?? null,
@@ -372,7 +372,7 @@ function parseSimpliiChequingPdf(text, { sourceFile, account = 'Simplii chequing
       balance = after;
       continue;
     }
-    const change = cents(balance - after); // positive = money out
+    const change = round2(balance - after); // positive = money out
     if (!close(Math.abs(change), amount)) problems.push(`running balance: ${description.slice(0, 20)} changes balance by ${change}, row shows ${amount}`);
     balance = after;
     const tx = makeTransaction({
@@ -393,7 +393,7 @@ function parseSimpliiChequingPdf(text, { sourceFile, account = 'Simplii chequing
   if (printed.out == null || !close(out, printed.out)) problems.push(`funds out: lines add to ${out}, printed ${printed.out}`);
   if (printed.in == null || !close(inn, printed.in)) problems.push(`funds in: lines add to ${inn}, printed ${printed.in}`);
   if (printed.closing == null || !close(balance ?? NaN, printed.closing)) problems.push(`closing balance: rows end at ${balance}, printed ${printed.closing}`);
-  if (opening != null && printed.closing != null && !close(cents(opening - out + inn), printed.closing)) {
+  if (opening != null && printed.closing != null && !close(round2(opening - out + inn), printed.closing)) {
     problems.push('opening minus out plus in does not give the closing balance');
   }
   return { account, period, opening, closing: printed.closing, transactions, reconciliation: { ok: problems.length === 0, problems } };
@@ -503,8 +503,8 @@ function parseMbnaPdf(text, { sourceFile, account = MBNA_LABEL } = {}) {
   if (previous == null) problems.push('summary: no previous balance');
   if (newBalance == null) problems.push('summary: no new balance');
   if (subtotal != null && !close(lines, subtotal)) problems.push(`lines add to ${lines}, printed subtotal ${subtotal}`);
-  if (previous != null && newBalance != null && !close(cents(previous + lines), newBalance)) {
-    problems.push(`new balance: lines give ${cents(previous + lines)}, printed ${newBalance}`);
+  if (previous != null && newBalance != null && !close(round2(previous + lines), newBalance)) {
+    problems.push(`new balance: lines give ${round2(previous + lines)}, printed ${newBalance}`);
   }
   return { account, period, transactions, reconciliation: { ok: problems.length === 0, problems } };
 }
