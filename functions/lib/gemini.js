@@ -267,7 +267,6 @@ async function parseReceiptFromUrl(imageUrl, apiKey) {
 module.exports = {
   PROMPT,
   groupReceiptPhotos,
-  validPhotoGroups,
   parseReceiptFromBase64,
   parseReceiptFromText,
   parseReceiptFromUrl,

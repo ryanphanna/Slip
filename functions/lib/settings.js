@@ -25,4 +25,4 @@ async function updateSettings(phone, patch) {
   return settings;
 }
 
-module.exports = { DEFAULT_SETTINGS, settingsId, getSettings, updateSettings };
+module.exports = { settingsId, getSettings, updateSettings };

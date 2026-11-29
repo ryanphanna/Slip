@@ -451,7 +451,6 @@ function planEntries(transactions, { docs = [], matches = [], unclear = [], rule
 }
 
 module.exports = {
-  BUCKETS,
   REASONS,
   label,
   ruleProblems,

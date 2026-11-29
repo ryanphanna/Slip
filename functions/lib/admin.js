@@ -46,4 +46,4 @@ function initializeAdminApp() {
   return { admin, credentialSource: 'application-default-credentials' };
 }
 
-module.exports = { initializeAdminApp, resolveServiceAccountPath };
+module.exports = { initializeAdminApp };

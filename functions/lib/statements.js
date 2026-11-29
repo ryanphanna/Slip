@@ -672,7 +672,6 @@ module.exports = {
   classify,
   parseAmount,
   splitMerchant,
-  cleanDescription,
   dateInStatement,
   parseAmexCsv,
   parseAmexPdf,
@@ -683,7 +682,5 @@ module.exports = {
   csvFormat,
   MBNA_LABEL,
   describeStatement,
-  isAmexPdf,
-  isSimpliiChequingPdf,
   dedupeStatements,
 };

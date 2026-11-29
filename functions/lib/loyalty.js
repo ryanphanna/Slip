@@ -90,4 +90,4 @@ function pointsFromDocs(docs, today = new Date()) {
     .sort((a, b) => (b.balance != null) - (a.balance != null) || (b.balanceDate || '').localeCompare(a.balanceDate || '') || a.name.localeCompare(b.name));
 }
 
-module.exports = { programOf, pointsFromDocs, PROGRAMS };
+module.exports = { programOf, pointsFromDocs };

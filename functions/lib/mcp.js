@@ -94,4 +94,4 @@ async function handleMcp({ method, headers, body, rawLength }) {
   }
 }
 
-module.exports = { handleMcp, MAX_BODY_BYTES, TOOL, READ_TOOLS };
+module.exports = { handleMcp, MAX_BODY_BYTES };

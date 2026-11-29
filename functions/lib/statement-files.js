@@ -194,4 +194,4 @@ function readStatementFiles(files, options = {}) {
   return { inventory, uniqueSources, duplicateFiles, transactions, dropped };
 }
 
-module.exports = { listFiles, readFile, readStatementFiles, prefixLabel, folderLabel, accountLabel, monthsBetween, monthOf };
+module.exports = { listFiles, readStatementFiles, folderLabel, accountLabel, monthsBetween, monthOf };
