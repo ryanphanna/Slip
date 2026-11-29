@@ -10,6 +10,7 @@ const crypto = require('crypto');
 const { normalizeMerchant } = require('./validate');
 const { validateImport } = require('./import-schema');
 const { VALID_CATEGORIES } = require('./categories');
+const { statementWords, receiptWords, sharesStatementWord } = require('./store-match');
 
 const sha = (value) => crypto.createHash('sha256').update(value).digest('hex');
 const cents = (n) => Math.round(n * 100) / 100;
@@ -98,46 +99,6 @@ function classify(t, rules = []) {
 }
 
 // ---------------------------------------------------------------------------
-// Store words. Places and statement category words never count.
-// ---------------------------------------------------------------------------
-const STOP = new Set(('the and inc ltd canada store cafe toronto ontario north york new san francisco montreal vancouver stockholm '
-  + 'hamilton washington scarborough mississauga london los angeles seattle chicago boston ottawa quebec etobicoke markham vaughan '
-  + 'brampton calgary santa monica buffalo niagara falls retail grocery restaurants hotel entertainment recreation professional '
-  + 'financial services transportation personal household expenses health education foreign currency transactions other www com '
-  + 'http https online app').split(' '));
-
-const ALIASES = {
-  amazon: ['amzn'], uber: ['ubertrip', 'ubereats'], 'tim hortons': ['tims'], mcdonalds: ['mcdonald'],
-  loblaws: ['loblaw', 'express'], 'via rail': ['viarail'], simons: ['lamaisonsimons'], shoppers: ['sdm'],
-  superstore: ['rcss'], anthropic: ['claude'], 'x (twitter)': ['corp'], 'no frills': ['nofrills'], nofrills: ['frills'],
-};
-
-function words(text) {
-  return new Set(String(text || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '')
-    .replace(/[’']/g, '').replace(/[^a-z0-9 ]/g, ' ').split(/\s+/)
-    .filter((w) => w.length >= 3 && !/^\d+$/.test(w) && !STOP.has(w)));
-}
-
-// A receipt's store words, with the names statements use for that store.
-function receiptWords(merchant) {
-  const found = words(merchant);
-  const name = String(merchant || '').toLowerCase().replace(/[’']/g, '');
-  for (const [alias, list] of Object.entries(ALIASES)) if (name.includes(alias)) list.forEach((w) => found.add(w));
-  return found;
-}
-
-// Same word, or one starts the other ("loblaw", "loblaws").
-function shareWord(a, b) {
-  for (const x of a) {
-    for (const y of b) {
-      if (x === y) return true;
-      if (x.length >= 4 && y.length >= 4 && (x.startsWith(y) || y.startsWith(x))) return true;
-    }
-  }
-  return false;
-}
-
-// ---------------------------------------------------------------------------
 // Already in Slip: a saved `statement` field (on a statement entry or a
 // matched receipt) with the same amount and a description sharing a word,
 // on the same day or up to 3 days apart (bank exports used the posted date).
@@ -160,12 +121,12 @@ function alreadyInSlip(transactions, docs) {
     if (!Number.isFinite(amount) || !s.charge.date) return;
     const key = Math.round(Math.abs(amount) * 100);
     if (!byAmount.has(key)) byAmount.set(key, []);
-    byAmount.get(key).push({ ...s, index, amount, words: words(String(s.charge.description || '').replace(/\d+/g, ' ')) });
+    byAmount.get(key).push({ ...s, index, amount, words: statementWords(String(s.charge.description || '').replace(/\d+/g, ' ')) });
   });
   const taken = new Set();
   const found = new Map();
   const sameDay = (t, s) => s.charge.date === t.date || s.charge.date === t.postedDate;
-  const sameText = (t, s, w) => shareWord(w, s.words) || plain(t.description) === plain(s.charge.description);
+  const sameText = (t, s, w) => sharesStatementWord(w, s.words) || plain(t.description) === plain(s.charge.description);
   const passes = [
     (t, s, w) => sameDay(t, s) && sameText(t, s, w),
     (t, s, w) => dayGap(s.charge.date, t.date) <= 3 && sameText(t, s, w),
@@ -174,7 +135,7 @@ function alreadyInSlip(transactions, docs) {
   for (const fits of passes) {
     for (const t of transactions) {
       if (found.has(t) || !t.date) continue;
-      const w = words(String(t.description || '').replace(/\d+/g, ' '));
+      const w = statementWords(String(t.description || '').replace(/\d+/g, ' '));
       // The same sign wins, so a charge and its refund don't swap fields;
       // then the nearest date, so a line posted two days later doesn't take
       // the field of the same purchase made that day.
@@ -213,7 +174,7 @@ const sameSign = (r, t) => (r.total < 0) === (t.amount < 0);
 // transaction, reason }] }.
 function matchToReceipts(transactions, receipts, { rules = [], guardReceipts = receipts } = {}) {
   const charges = transactions
-    .map((t) => ({ t, bucket: t.bucket || classify(t, rules), words: words(lineText(t)) }))
+    .map((t) => ({ t, bucket: t.bucket || classify(t, rules), words: statementWords(lineText(t)) }))
     .filter((c) => c.t.date && !['transfer', 'income'].includes(c.bucket));
   const byDay = new Map();
   for (const c of charges) {
@@ -246,7 +207,7 @@ function matchToReceipts(transactions, receipts, { rules = [], guardReceipts = r
     for (const entry of list) {
       if (matched.has(entry.r)) continue;
       const fits = near(entry.r.date, maxDays).filter((c) => !used.has(c) && sameSign(entry.r, c.t)
-        && amountFits(entry.r, c.t) && shareWord(entry.words, c.words));
+        && amountFits(entry.r, c.t) && sharesStatementWord(entry.words, c.words));
       if (!fits.length) continue;
       fits.sort((a, b) => dayGap(a.t.date, entry.r.date) - dayGap(b.t.date, entry.r.date));
       take(entry, fits[0], 'store');
@@ -264,7 +225,7 @@ function matchToReceipts(transactions, receipts, { rules = [], guardReceipts = r
     if (matched.has(entry.r)) continue;
     const r = entry.r;
     const sameAmount = near(r.date, 2).find((c) => !used.has(c) && sameSign(r, c.t) && amountFits(r, c.t));
-    const sameStore = near(r.date, 3).find((c) => !used.has(c) && sameSign(r, c.t) && shareWord(entry.words, c.words)
+    const sameStore = near(r.date, 3).find((c) => !used.has(c) && sameSign(r, c.t) && sharesStatementWord(entry.words, c.words)
       && Math.abs(Math.abs(c.t.amount) - Math.abs(r.total)) <= Math.max(1, 0.3 * Math.abs(r.total)));
     const c = sameAmount || sameStore;
     if (!c) continue;
@@ -496,9 +457,6 @@ module.exports = {
   ruleProblems,
   findRule,
   classify,
-  words,
-  receiptWords,
-  shareWord,
   alreadyInSlip,
   matchToReceipts,
   cleanName,

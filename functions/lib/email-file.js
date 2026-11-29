@@ -2,27 +2,9 @@
 // emails (docs/AI_RECEIPTS.md, CIV-1159).
 
 const { round2 } = require('./money');
+const { sameStore } = require('./store-match');
 
 const DAY_MS = 86400000;
-const STOP_WORDS = new Set(['the', 'and', 'inc', 'ltd', 'canada', 'store', 'cafe']);
-
-// The words that identify a store: "Wingstop Canada" and "Wingstop" share
-// "wingstop"; "Ferries to Toronto Island Park" and "Toronto Island Ferry"
-// share "toronto" and "island".
-function storeWords(merchant) {
-  return new Set(String(merchant || '')
-    .toLowerCase()
-    .normalize('NFD').replace(/[̀-ͯ]/g, '')
-    .replace(/[^a-z0-9 ]/g, ' ')
-    .split(/\s+/)
-    .filter((word) => word.length >= 3 && !STOP_WORDS.has(word)));
-}
-
-function sameStore(a, b) {
-  const words = storeWords(b);
-  return [...storeWords(a)].some((word) => words.has(word));
-}
-
 const dayGap = (a, b) => Math.abs(Date.parse(`${a}T00:00:00Z`) - Date.parse(`${b}T00:00:00Z`)) / DAY_MS;
 
 // Receipts in the file that are already in Slip (texted in, or imported
@@ -70,4 +52,4 @@ function lineTotalItems(receipt) {
   return close(sum(lines)) && !close(sum(items)) ? lines : items;
 }
 
-module.exports = { matchExisting, lineTotalItems, storeWords };
+module.exports = { matchExisting, lineTotalItems };
