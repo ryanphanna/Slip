@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [Unreleased]
+
+### Added
+- **Ask your AI assistant about your spending**: a separate read-only token from Settings lets Claude or ChatGPT look up monthly totals, receipts, budgets and points, using the same numbers as the web app. It can't add or change anything, and add-receipts tokens still can't read.
+
 ## [1.7.0] — 2026-11-06
 
 ### Added

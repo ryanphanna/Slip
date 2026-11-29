@@ -140,6 +140,30 @@ function monthStatsFromDocs(docs, monthKey) {
   return { total, categories, count: countPrimary(monthDocs), ...(byCurrency ? { byCurrency } : {}), month: monthName(monthKey), monthKey, docs: monthDocs };
 }
 
+const TOP_MERCHANT_LIMIT = 5;
+
+// Where the most CAD went: same `total` field, CAD-only and spending-only
+// rules as the recap total, so the list is always a subset of the headline number.
+function topMerchants(docs) {
+  const byKey = new Map();
+  for (const doc of docs) {
+    if (doc.total == null || !isSpending(doc) || currencyOf(doc) !== DEFAULT_CURRENCY) continue;
+    const name = (doc.merchant || '').trim() || 'Unknown merchant';
+    const key = name.toLowerCase();
+    const entry = byKey.get(key) || { name, total: 0, count: 0 };
+    // Same store typed in different case: prefer a capitalized spelling.
+    if (entry.name === entry.name.toLowerCase() && name !== name.toLowerCase()) entry.name = name;
+    entry.total += doc.total;
+    entry.count += 1;
+    byKey.set(key, entry);
+  }
+  return [...byKey.values()]
+    .map((entry) => ({ ...entry, total: Math.round(entry.total * 100) / 100 }))
+    .filter((entry) => entry.total > 0)
+    .sort((a, b) => b.total - a.total || a.name.localeCompare(b.name))
+    .slice(0, TOP_MERCHANT_LIMIT);
+}
+
 async function loadAllReceipts(from) {
   const snapshot = await admin.firestore().collection('receipts').where('from', '==', from).get();
   return snapshot.docs;
@@ -173,4 +197,4 @@ function dateKey(date) {
   return [date.getFullYear(), String(date.getMonth() + 1).padStart(2, '0'), String(date.getDate()).padStart(2, '0')].join('-');
 }
 
-module.exports = { getMonthlyStats, getLastMonthStats, monthStatsFromDocs, loadAllReceipts, currentMonthDocs, countedDate, dateKey, isMonthKey, shiftMonthKey, monthName, getSpendingStats, getLastReceipt, findLatestReceiptForSender, aggregateSpendingByCategory };
+module.exports = { topMerchants, getMonthlyStats, getLastMonthStats, monthStatsFromDocs, loadAllReceipts, currentMonthDocs, countedDate, dateKey, isMonthKey, shiftMonthKey, monthName, getSpendingStats, getLastReceipt, findLatestReceiptForSender, aggregateSpendingByCategory };

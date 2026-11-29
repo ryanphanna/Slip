@@ -675,6 +675,11 @@ button:hover {
   white-space: nowrap;
 }
 
+.setting-row > select {
+  flex: 0 0 auto;
+  width: auto;
+}
+
 /* Notifications: page, recap cards, category bar */
 
 .notifications-page {

@@ -3,7 +3,13 @@ const crypto = require('node:crypto');
 const { isAllowed } = require('./allowlist');
 
 const TOKEN_PREFIX = 'slip_pat_';
+// Import tokens can only add receipts; read tokens can only look them up.
+// Token docs from before scopes existed have `receipts:write` (or nothing),
+// which both mean import. Any other stored value is not a working token.
 const SCOPE = 'receipts:write';
+const READ_SCOPE = 'receipts:read';
+const SCOPES = [SCOPE, READ_SCOPE];
+const scopeOf = (stored) => (stored == null ? SCOPE : stored);
 const LAST_USED_THROTTLE_MS = 60 * 1000;
 const MAX_ACTIVE_TOKENS = 10;
 
@@ -29,7 +35,10 @@ function fail(code, message) {
 }
 
 // Only the SHA-256 hash is stored (doc id). The raw token is returned once.
-async function createToken({ from, uid, label }) {
+// `access` is what the web app sends: 'read' makes a read-only token, anything
+// else an import token, so no arbitrary scope string is ever stored.
+async function createToken({ from, uid, label, access }) {
+  const scope = access === 'read' ? READ_SCOPE : SCOPE;
   const clean = typeof label === 'string' ? label.trim().slice(0, 60) : '';
   const db = admin.firestore();
   const existing = await db.collection('import_tokens').where('from', '==', from).get();
@@ -42,12 +51,12 @@ async function createToken({ from, uid, label }) {
     from,
     uid,
     label: clean || 'AI assistant',
-    scope: SCOPE,
+    scope,
     createdAt: admin.firestore.FieldValue.serverTimestamp(),
     lastUsedAt: null,
     revokedAt: null,
   });
-  return { token, id: publicId(hash), label: clean || 'AI assistant' };
+  return { token, id: publicId(hash), label: clean || 'AI assistant', access: scope === READ_SCOPE ? 'read' : 'import' };
 }
 
 async function listTokens(from) {
@@ -56,6 +65,7 @@ async function listTokens(from) {
     .map((doc) => ({
       id: publicId(doc.id),
       label: doc.get('label'),
+      access: scopeOf(doc.get('scope')) === READ_SCOPE ? 'read' : 'import',
       createdAt: doc.get('createdAt')?.toMillis?.() || null,
       lastUsedAt: doc.get('lastUsedAt')?.toMillis?.() || null,
       revoked: Boolean(doc.get('revokedAt')),
@@ -78,7 +88,9 @@ async function authenticateToken(rawToken) {
   const hash = hashToken(rawToken);
   const ref = admin.firestore().collection('import_tokens').doc(hash);
   const doc = await ref.get();
-  if (!doc.exists || doc.get('revokedAt') || doc.get('scope') !== SCOPE) return null;
+  if (!doc.exists || doc.get('revokedAt')) return null;
+  const scope = scopeOf(doc.get('scope'));
+  if (!SCOPES.includes(scope)) return null;
   // Tokens stop working if the number is removed from the allowlist.
   if (!isAllowed(doc.get('from'))) return null;
 
@@ -94,7 +106,7 @@ async function authenticateToken(rawToken) {
   if (Date.now() - lastUsed > LAST_USED_THROTTLE_MS) {
     await ref.set({ lastUsedAt: admin.firestore.FieldValue.serverTimestamp() }, { merge: true }).catch(() => {});
   }
-  return { tokenId: publicId(hash), from: doc.get('from'), uid: doc.get('uid'), scope: SCOPE };
+  return { tokenId: publicId(hash), from: doc.get('from'), uid: doc.get('uid'), scope };
 }
 
-module.exports = { isWellFormedToken, TOKEN_PREFIX, SCOPE, MAX_ACTIVE_TOKENS, hashToken, createToken, listTokens, revokeToken, authenticateToken };
+module.exports = { isWellFormedToken, TOKEN_PREFIX, SCOPE, READ_SCOPE, MAX_ACTIVE_TOKENS, hashToken, createToken, listTokens, revokeToken, authenticateToken };

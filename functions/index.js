@@ -390,8 +390,9 @@ exports.createImportToken = callable(webApi.createImportToken);
 exports.listImportTokens = callable(webApi.listImportTokens);
 exports.revokeImportToken = callable(webApi.revokeImportToken);
 
-// Remote MCP endpoint for user-owned AI assistants. Write-only create_receipt;
-// no Gemini secret is bound, so this path cannot make Gemini calls.
+// Remote MCP endpoint for user-owned AI assistants. Import tokens get only
+// create_receipt; read-only tokens get only the lookup tools (lib/mcp-read-tools.js).
+// No Gemini secret is bound, so this path cannot make Gemini calls.
 // One request at a time on one instance keeps the hourly rate-limit count race-free.
 exports.mcp = onRequest({ memory: '256MiB', concurrency: 1, maxInstances: 1, secrets: [allowedPhonesSecret] }, async (req, res) => {
   try {

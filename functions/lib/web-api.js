@@ -8,10 +8,8 @@ const { getSettings, updateSettings, settingsId } = require('./settings');
 const config = require('./config');
 const { isAllowed } = require('./allowlist');
 const importTokens = require('./import-tokens');
-const { monthStatsFromDocs, loadAllReceipts, isMonthKey, shiftMonthKey } = require('./query');
+const { monthStatsFromDocs, loadAllReceipts, isMonthKey, shiftMonthKey, topMerchants } = require('./query');
 const { pointsFromDocs } = require('./loyalty');
-const { DEFAULT_CURRENCY, currencyOf } = require('./money');
-const { isSpending } = require('./categories');
 
 const EDITABLE_FIELDS = new Set([
   'merchant', 'location', 'date', 'total', 'subtotal', 'tax', 'category',
@@ -201,30 +199,6 @@ async function listNotifications(request) {
     .limit(50)
     .get();
   return { notifications: snapshot.docs.map(serializeDoc) };
-}
-
-const TOP_MERCHANT_LIMIT = 5;
-
-// Where the most CAD went: same `total` field, CAD-only and spending-only
-// rules as the recap total, so the list is always a subset of the headline number.
-function topMerchants(docs) {
-  const byKey = new Map();
-  for (const doc of docs) {
-    if (doc.total == null || !isSpending(doc) || currencyOf(doc) !== DEFAULT_CURRENCY) continue;
-    const name = (doc.merchant || '').trim() || 'Unknown merchant';
-    const key = name.toLowerCase();
-    const entry = byKey.get(key) || { name, total: 0, count: 0 };
-    // Same store typed in different case: prefer a capitalized spelling.
-    if (entry.name === entry.name.toLowerCase() && name !== name.toLowerCase()) entry.name = name;
-    entry.total += doc.total;
-    entry.count += 1;
-    byKey.set(key, entry);
-  }
-  return [...byKey.values()]
-    .map((entry) => ({ ...entry, total: Math.round(entry.total * 100) / 100 }))
-    .filter((entry) => entry.total > 0)
-    .sort((a, b) => b.total - a.total || a.name.localeCompare(b.name))
-    .slice(0, TOP_MERCHANT_LIMIT);
 }
 
 // One month's recap for the web recap page (CIV-1073). Uses the same month
@@ -576,7 +550,7 @@ async function updateUserSettings(request) {
 
 async function createImportToken(request) {
   const { uid, phone } = requireAuth(request);
-  return importTokens.createToken({ from: phone, uid, label: request.data?.label });
+  return importTokens.createToken({ from: phone, uid, label: request.data?.label, access: request.data?.access });
 }
 
 async function listImportTokens(request) {

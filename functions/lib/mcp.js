@@ -1,6 +1,7 @@
-const { authenticateToken, isWellFormedToken } = require('./import-tokens');
+const { authenticateToken, isWellFormedToken, SCOPE, READ_SCOPE } = require('./import-tokens');
 const { importReceipt } = require('./import-receipt');
 const { INPUT_SCHEMA } = require('./import-schema');
+const { READ_TOOLS, runReadTool } = require('./mcp-read-tools');
 
 const MAX_BODY_BYTES = 64 * 1024;
 const PROTOCOL_VERSION = '2025-03-26';
@@ -10,6 +11,11 @@ const TOOL = {
   description: 'Save one structured receipt to the Slip account this token belongs to. Read the receipt yourself and submit the fields; Slip does no image parsing on this path. Reuse the same idempotencyKey when retrying.',
   inputSchema: INPUT_SCHEMA,
 };
+
+// A token sees and can call only its own scope's tools: import tokens can
+// only add receipts, read tokens can only look them up.
+const TOOLS_BY_SCOPE = { [SCOPE]: [TOOL], [READ_SCOPE]: READ_TOOLS };
+const toolsFor = (scope) => TOOLS_BY_SCOPE[scope] || [];
 
 const rpcResult = (id, result) => ({ jsonrpc: '2.0', id, result });
 const rpcError = (id, code, message) => ({ jsonrpc: '2.0', id: id ?? null, error: { code, message } });
@@ -61,9 +67,19 @@ async function handleMcp({ method, headers, body, rawLength }) {
     case 'ping':
       return { status: 200, body: rpcResult(id, {}) };
     case 'tools/list':
-      return { status: 200, body: rpcResult(id, { tools: [TOOL] }) };
+      return { status: 200, body: rpcResult(id, { tools: toolsFor(identity.scope) }) };
     case 'tools/call': {
-      if (params?.name !== TOOL.name) return { status: 200, body: rpcError(id, -32602, 'Unknown tool') };
+      const tool = toolsFor(identity.scope).find((t) => t.name === params?.name);
+      if (!tool) return { status: 200, body: rpcError(id, -32602, 'Unknown tool') };
+      if (tool !== TOOL) {
+        try {
+          const { text, data } = await runReadTool(tool.name, identity.from, params.arguments);
+          // Summary first, then the same data as JSON for clients that ignore structuredContent.
+          return { status: 200, body: rpcResult(id, { content: [{ type: 'text', text }, { type: 'text', text: JSON.stringify(data) }], structuredContent: data, isError: false }) };
+        } catch (err) {
+          return { status: 200, body: rpcResult(id, toolText(err.code === 'invalid-argument' ? err.message : 'Could not look that up. Try again later.', true)) };
+        }
+      }
       try {
         const result = await importReceipt(identity, params.arguments);
         return { status: 200, body: rpcResult(id, { ...toolText(JSON.stringify(result)), structuredContent: result }) };
@@ -77,4 +93,4 @@ async function handleMcp({ method, headers, body, rawLength }) {
   }
 }
 
-module.exports = { handleMcp, MAX_BODY_BYTES, TOOL };
+module.exports = { handleMcp, MAX_BODY_BYTES, TOOL, READ_TOOLS };
