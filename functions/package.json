@@ -24,6 +24,7 @@
   "overrides": {
     "firebase-admin": "$firebase-admin",
     "axios": "^1.18.1",
+    "minimatch": "^11.0.9",
     "@grpc/grpc-js": "^1.14.4",
     "@napi-rs/wasm-runtime": "^1.1.5",
     "unrs-resolver": "1.9.2",
