@@ -256,8 +256,9 @@ exports.healthAlert = onSchedule(
 
 // Browser API. Firestore and Storage remain server-only; every operation is
 // scoped to the verified phone number in the Firebase Auth token.
-// Callables read ALLOWED_PHONES (via requireAuth), so every one must bind the secret.
-function callable(handler, options = {}) {
+// Callables read ALLOWED_PHONES (via requireAuth), so every one must bind the
+// secret. `secrets` adds any others the handler needs (Gemini for retry).
+function callable(handler, { secrets = [], ...options } = {}) {
   const wrapped = async (request) => {
     try {
       return await handler(request);
@@ -265,7 +266,7 @@ function callable(handler, options = {}) {
       throw new HttpsError(callableCode(error), error.message || 'Request failed');
     }
   };
-  return onCall({ ...options, secrets: [allowedPhonesSecret] }, wrapped);
+  return onCall({ ...options, secrets: [allowedPhonesSecret, ...secrets] }, wrapped);
 }
 
 exports.listReceipts = callable(webApi.listReceipts);
@@ -284,8 +285,9 @@ exports.getYearSummary = callable(webApi.getYearSummary);
 exports.getSubscriptions = callable(webApi.getSubscriptions);
 exports.getPoints = callable(webApi.getPoints);
 exports.getProcessingFailureImageUrls = callable(webApi.getProcessingFailureImageUrls);
-// Gemini parsing can take up to GEMINI_TIMEOUT_MS per attempt; keep well above the default.
-exports.retryProcessing = callable(retryProcessing, { timeoutSeconds: config.FUNCTION_TIMEOUT_SECONDS });
+// Gemini parsing can take up to GEMINI_TIMEOUT_MS per attempt; keep well above the
+// default. Retry re-reads with Gemini, so it needs the key bound (RYN-75).
+exports.retryProcessing = callable(retryProcessing, { timeoutSeconds: config.FUNCTION_TIMEOUT_SECONDS, secrets: [geminiApiKey] });
 exports.importTargetReceipts = callable(importTargetReceipts);
 exports.listItems = callable(webApi.listItems);
 exports.updateItem = callable(webApi.updateItem);

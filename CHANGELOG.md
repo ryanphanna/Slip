@@ -22,6 +22,7 @@ All notable changes to this project will be documented in this file.
 ### Fixed
 - **Vague web app errors**: opening or saving a receipt or item without an id, or retrying a failure with nothing stored to read, showed a generic server error instead of saying what was wrong. (RYN-878)
 - **Replayed and re-read receipts skipped the checks**: receipts saved by the replay and reparse scripts now get the same check marks as a texted receipt, judged by when it first arrived, and a blank re-read no longer wipes a good receipt. (RYN-880)
+- **Retry from the web app couldn't read receipts once deployed**: the retry never had access to the Gemini key, so every retry failed. (RYN-75)
 
 ## [1.7.0] — 2026-11-06
 
