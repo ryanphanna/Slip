@@ -8,6 +8,7 @@ All notable changes to this project will be documented in this file.
 - **Ask your AI assistant about your spending**: a separate read-only token from Settings lets Claude or ChatGPT look up monthly totals, receipts, budgets and points, using the same numbers as the web app. It can't add or change anything, and add-receipts tokens still can't read.
 - **A text when receipt reading breaks**: three times a day Slip checks for a run of failed receipts, Gemini key or quota errors, and texts Twilio couldn't deliver to Slip, and texts the owner only if something is wrong, at most once a day per problem.
 - **Export receipts to CSV**: Export CSV on the Receipts list downloads every receipt matching the current search and filters, not just the ones loaded, ready to open in Excel or Sheets. Transfer and Income show in the category column. (RYN-864)
+- **Delete a receipt**: the receipt panel has Delete receipt, with a confirm step. It removes the receipt and its photo, and a later statement import won't add that card charge back. (RYN-865)
 
 ## [1.7.0] — 2026-11-06
 

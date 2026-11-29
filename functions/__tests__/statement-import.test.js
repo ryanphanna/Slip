@@ -380,3 +380,23 @@ describe('planEntries', () => {
     expect(keysOf(make())).toEqual(keysOf(make()));
   });
 });
+
+describe('deleted receipts (RYN-865)', () => {
+  const { statementTombstone } = require('../lib/receipt-delete');
+  const t = { account: 'Amex Cobalt', date: '2026-11-02', amount: 12.5, description: 'LOBLAWS #1234 TORONTO', kind: 'purchase' };
+
+  it('a deleted receipt\'s statement charge still counts as already in Slip', () => {
+    const tomb = statementTombstone('r1', { from: '+1', statement: { account: 'Amex Cobalt', date: '2026-11-02', amount: 12.5, description: 'LOBLAWS #1234 TORONTO' } });
+    const found = alreadyInSlip([t], [{ id: 'deleted:r1', ...tomb }]);
+    expect(found.get(t)).toMatchObject({ how: 'saved' });
+    const { entries, skipped } = planEntries([t], { docs: [{ id: 'deleted:r1', ...tomb }] });
+    expect(entries).toEqual([]);
+    expect(skipped.alreadyInSlip).toBe(1);
+  });
+
+  it('keeps a flagged charge too, and nothing for a receipt with no statement line', () => {
+    const tomb = statementTombstone('r1', { from: '+1', statementReview: { reason: 'x', charge: { account: 'Amex', date: '2026-11-02', amount: 12.5, description: 'LOBLAWS' } } });
+    expect(alreadyInSlip([t], [tomb]).get(t)).toMatchObject({ how: 'flagged' });
+    expect(statementTombstone('r2', { from: '+1', merchant: 'A' })).toBeNull();
+  });
+});

@@ -141,6 +141,14 @@ function Inbox({ user }) {
     setRecapVersion((version) => version + 1);
   }
 
+  // A deleted receipt leaves every list; the panel closes back to where it was opened.
+  function receiptDeleted(id) {
+    setReceipts((all) => all.filter((r) => r.id !== id));
+    setFlaggedReceipts((all) => all.filter((r) => r.id !== id));
+    setSelected(null);
+    setRecapVersion((version) => version + 1);
+  }
+
   return <main className="app-shell">
     <Topbar
       view={view === 'recap' ? 'notifications' : view}
@@ -175,7 +183,7 @@ function Inbox({ user }) {
     />}
     {selected && <>
       <div className="detail-backdrop" onClick={() => setSelected(null)} />
-      <ReceiptDetail receipt={selected} categories={categories} onClose={() => setSelected(null)} onSaved={receiptSaved} onOpenReceipt={openReceipt} />
+      <ReceiptDetail receipt={selected} categories={categories} onClose={() => setSelected(null)} onSaved={receiptSaved} onDeleted={receiptDeleted} onOpenReceipt={openReceipt} />
     </>}
   </main>;
 }

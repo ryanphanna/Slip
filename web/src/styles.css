@@ -979,6 +979,44 @@ button:hover {
   margin: .75rem 0 0;
 }
 
+/* Receipt detail: delete (RYN-865) */
+
+.delete-receipt {
+  border-top: 1px solid #d9d0c2;
+  display: grid;
+  gap: .75rem;
+  margin: 2rem auto 0;
+  max-width: 38rem;
+  padding-top: 1rem;
+}
+
+.delete-receipt p {
+  margin: 0;
+}
+
+.delete-receipt .delete-link {
+  color: #7d2d1e;
+  justify-self: start;
+}
+
+.delete-receipt .delete-link:hover {
+  border-bottom-color: #7d2d1e;
+  color: #7d2d1e;
+}
+
+.delete-actions {
+  display: flex;
+  gap: .6rem;
+}
+
+.danger {
+  background: #7d2d1e;
+}
+
+.danger:hover {
+  background: #5f2216;
+}
+
 /* Receipt detail: edit form and item rows */
 
 .detail-form {

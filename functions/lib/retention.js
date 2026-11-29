@@ -1,24 +1,9 @@
 const admin = require('firebase-admin');
 const config = require('./config');
+const { classifyImage } = require('./image-store');
 
 const PURGEABLE_STATUSES = ['recovered', 'resolved', 'duplicate'];
 const DAY_MS = 24 * 60 * 60 * 1000;
-
-// Decides what to do with one stored image of a failure that is being purged.
-// Returns 'delete', 'shared' (another receipt/failure still uses it) or 'skip'
-// (outside the failed-image prefix, or we could not be sure).
-async function classifyImage(db, path, failureId) {
-  if (typeof path !== 'string' || !path.startsWith(`${config.STORAGE_PREFIX_FAILED}/`) || path.includes('..')) return 'skip';
-  try {
-    const receipt = await db.collection('receipts').where('imagePaths', 'array-contains', path).limit(1).get();
-    if (!receipt.empty) return 'shared';
-    const others = await db.collection('processing_failures').where('imagePaths', 'array-contains', path).limit(2).get();
-    if (others.docs.some((d) => d.id !== failureId)) return 'shared';
-    return 'delete';
-  } catch (_) {
-    return 'skip';
-  }
-}
 
 // Deletes old, finished processing_failures (recovered / resolved / duplicate,
 // last updated more than `retentionDays` ago) together with any stored image no
@@ -49,7 +34,7 @@ async function purgeOldFailures({ dryRun = true, now = Date.now(), maxRows = 200
     try {
       const paths = Array.isArray(doc.get('imagePaths')) ? doc.get('imagePaths') : [];
       for (const path of paths) {
-        const verdict = await classifyImage(db, path, doc.id);
+        const verdict = await classifyImage(db, path, { prefixes: [config.STORAGE_PREFIX_FAILED], failureId: doc.id });
         if (verdict === 'shared') counts.sharedImages += 1;
         else if (verdict === 'skip') counts.skippedImages += 1;
         else if (dryRun) counts.deletedImages += 1;

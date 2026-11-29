@@ -25,6 +25,7 @@ const crypto = require('crypto');
 const fs = require('fs');
 const { initializeAdminApp } = require('../lib/admin');
 const { importReceipt } = require('../lib/import-receipt');
+const { loadStatementTombstones } = require('../lib/receipt-delete');
 const { listFiles, readStatementFiles } = require('../lib/statement-files');
 const {
   classify, alreadyInSlip, matchToReceipts, assignKeys, planEntries, statementField,
@@ -77,11 +78,15 @@ async function main() {
   initializeAdminApp();
   const admin = require('firebase-admin');
   const db = admin.firestore();
-  const [receiptSnap, ruleSnap] = await Promise.all([
+  const [receiptSnap, ruleSnap, deleted] = await Promise.all([
     db.collection('receipts').where('from', '==', phone).get(),
     db.collection('statement_rules').where('from', '==', phone).get(),
+    loadStatementTombstones(db, phone),
   ]);
   const docs = receiptSnap.docs.map((doc) => ({ id: doc.id, ...doc.data() }));
+  // Charges of receipts deleted in the web app count as already in Slip, so a
+  // deleted charge is never added back. They are not receipts to match.
+  const known = [...docs, ...deleted];
   // Oldest rule first, as statement-rules.js lists them.
   const time = (doc) => doc.get('createdAt')?.toMillis?.() || 0;
   const ruleDocs = [...ruleSnap.docs].sort((a, b) => time(a) - time(b) || a.id.localeCompare(b.id));
@@ -96,11 +101,11 @@ async function main() {
   // Real receipts: not statement entries. Free ones have no charge linked yet.
   const real = docs.filter((d) => d.importSource?.tokenId !== TOKEN_ID);
   const free = real.filter((d) => !d.statement);
-  const inSlip = alreadyInSlip(transactions, docs);
+  const inSlip = alreadyInSlip(transactions, known);
   const open = transactions.filter((t) => !inSlip.has(t));
   const { matches, unclear } = matchToReceipts(open, free, { rules, guardReceipts: real });
   const existingKeys = await usedKeys(db, open.map((t) => keys.get(t)));
-  const { entries, skipped, invalid } = planEntries(transactions, { docs, matches, unclear, rules, existingKeys, keys });
+  const { entries, skipped, invalid } = planEntries(transactions, { docs: known, matches, unclear, rules, existingKeys, keys });
 
   // Report.
   const unread = inventory.filter((e) => !e.parsed);
@@ -136,6 +141,8 @@ async function main() {
   console.table(byBucket);
   console.log('By year:');
   console.table(byYear);
+  const fromDeleted = [...inSlip.values()].filter((x) => String(x.doc.id).startsWith('deleted:')).length;
+  if (fromDeleted) console.log(`${fromDeleted} charges belong to receipts deleted in Slip and are left out.`);
   const flipped = [...inSlip.values()].filter((x) => x.signFlipped && x.how === 'saved');
   if (flipped.length) console.log(`${flipped.length} charges already in Slip were saved with the sign flipped (a charge as a refund or the reverse).`);
   console.log(`Plan: ${entries.length} new entries, ${matches.length} receipts to link, ${unclear.length} unclear pairs; skipped`, skipped);

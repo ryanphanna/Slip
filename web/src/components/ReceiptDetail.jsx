@@ -19,7 +19,7 @@ const CATALOG_FIELDS = [
   ['productUrl', 'Product URL', 'Product URL'],
 ];
 
-export default function ReceiptDetail({ receipt, onClose, onSaved, onOpenReceipt, categories = [] }) {
+export default function ReceiptDetail({ receipt, onClose, onSaved, onDeleted, onOpenReceipt, categories = [] }) {
   const [draft, setDraft] = useState({ ...receipt, items: receipt.items || [] });
   const [editing, setEditing] = useState(false);
   const [images, setImages] = useState([]);
@@ -29,6 +29,8 @@ export default function ReceiptDetail({ receipt, onClose, onSaved, onOpenReceipt
   const [expandedItems, setExpandedItems] = useState(() => new Set());
   const [explanation, setExplanation] = useState(receipt.explanation?.text || '');
   const [flagStatus, setFlagStatus] = useState('');
+  const [confirmingDelete, setConfirmingDelete] = useState(false);
+  const [deleteStatus, setDeleteStatus] = useState('');
 
   useEffect(() => {
     setDraft({ ...receipt, items: receipt.items || [] });
@@ -38,6 +40,8 @@ export default function ReceiptDetail({ receipt, onClose, onSaved, onOpenReceipt
     setExpandedItems(new Set());
     setExplanation(receipt.explanation?.text || '');
     setFlagStatus('');
+    setConfirmingDelete(false);
+    setDeleteStatus('');
     call('getReceiptImageUrls', { id: receipt.id }).then(({ urls }) => setImages(urls)).catch(() => setStatus('The receipt image could not be loaded.'));
   }, [receipt.id]);
 
@@ -92,6 +96,15 @@ export default function ReceiptDetail({ receipt, onClose, onSaved, onOpenReceipt
     event.preventDefault();
     saveFlagChange({ explanation }, explanation.trim() ? 'Explanation saved.' : 'Explanation removed.');
   };
+
+  // RYN-865: asks once in the panel, then deletes and goes back to the list.
+  async function deleteReceipt() {
+    setDeleteStatus('Deleting…');
+    try {
+      await call('deleteReceipt', { id: receipt.id });
+      onDeleted(receipt.id);
+    } catch (error) { setDeleteStatus(error.message || 'Could not delete.'); }
+  }
 
   async function openDuplicate(id) {
     if (!(await onOpenReceipt(id))) setFlagStatus('The earlier receipt could not be found.');
@@ -195,6 +208,18 @@ export default function ReceiptDetail({ receipt, onClose, onSaved, onOpenReceipt
         {flagPanel}
         {flagStatus && <p className="status flag-status">{flagStatus}</p>}
         {editing ? editForm : readOnly}
+        {onDeleted && <section className="delete-receipt">
+          {confirmingDelete
+            ? <>
+              <p>Delete this receipt{images.length > 0 ? ' and its photo' : ''}? This can't be undone.</p>
+              <div className="delete-actions">
+                <button type="button" className="danger" disabled={deleteStatus === 'Deleting…'} onClick={deleteReceipt}>Delete</button>
+                <button type="button" className="secondary" disabled={deleteStatus === 'Deleting…'} onClick={() => { setConfirmingDelete(false); setDeleteStatus(''); }}>Cancel</button>
+              </div>
+            </>
+            : <button type="button" className="toolbar-link delete-link" onClick={() => setConfirmingDelete(true)}>Delete receipt</button>}
+          {deleteStatus && <p className="status">{deleteStatus}</p>}
+        </section>}
       </div>
     </div>
     {zoomedImage && <div className="image-modal" role="dialog" aria-label="Expanded receipt image" onClick={() => setZoomedImage(null)}>

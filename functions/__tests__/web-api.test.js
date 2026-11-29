@@ -2,6 +2,7 @@ const { createFakeFirestore } = require('../test-helpers/fake-firestore');
 
 let fake;
 let storageFiles;
+let deletedFiles;
 
 jest.mock('firebase-admin', () => ({ firestore: jest.fn(), storage: jest.fn() }));
 jest.mock('../lib/receipt', () => ({ parseReceiptFromBase64: jest.fn(), parseReceiptFromText: jest.fn(), photoReadNothing: (raw) => !raw || (raw.merchant == null && raw.total == null && (!Array.isArray(raw.items) || raw.items.length === 0)), groupReceiptPhotos: jest.fn(async (images) => [images.map((_, i) => i)]) }));
@@ -10,7 +11,7 @@ const admin = require('firebase-admin');
 const { parseReceiptFromBase64, parseReceiptFromText } = require('../lib/receipt');
 const {
   cleanPatch, requireAuth, EDITABLE_FIELDS, VISIBLE_FAILURE_STATUSES,
-  listReceipts, getReceipt, updateReceipt, listFlaggedReceipts, exportReceipts, EXPORT_MAX_RECEIPTS, listProcessingFailures, listNotifications,
+  listReceipts, getReceipt, updateReceipt, deleteReceipt, listFlaggedReceipts, exportReceipts, EXPORT_MAX_RECEIPTS, listProcessingFailures, listNotifications,
   retryProcessing, importTargetReceipts, listItems, updateItem,
   getUserSettings, updateUserSettings,
 } = require('../lib/web-api');
@@ -24,6 +25,7 @@ function fakeBucket() {
     file: (path) => ({
       download: async () => [Buffer.from(storageFiles[path]?.content || 'img')],
       getMetadata: async () => [{ contentType: storageFiles[path]?.contentType || 'image/jpeg' }],
+      delete: async () => { deletedFiles.push(path); delete storageFiles[path]; },
     }),
   };
 }
@@ -31,6 +33,7 @@ function fakeBucket() {
 beforeEach(() => {
   fake = createFakeFirestore();
   storageFiles = {};
+  deletedFiles = [];
   admin.firestore.mockReturnValue(fake.db);
   admin.firestore.FieldValue = fake.db.FieldValue;
   admin.firestore.Timestamp = fake.db.Timestamp;
@@ -285,6 +288,50 @@ describe('check marks and explanations (CIV-1194)', () => {
     expect(receipts.slice(0, 2).map((r) => r.id)).toEqual(['statement', 'items']);
     expect(receipts).toHaveLength(32);
     for (const id of ['clean', 'cleared', 'theirs']) expect(receipts.map((r) => r.id)).not.toContain(id);
+  });
+});
+
+describe('deleteReceipt (RYN-865)', () => {
+  const OTHER = { auth: { uid: 'user-2', token: { phone_number: '+14165559999' } } };
+  const has = (collection, id) => Boolean(fake.store[collection]?.has(id));
+
+  it('will not delete another account\'s receipt or its photo', async () => {
+    seed('receipts', 'r1', { from: '+14165551234', imagePaths: ['receipts-permanent/SM1/0.jpg'] });
+    await expect(deleteReceipt({ ...OTHER, data: { id: 'r1' } })).rejects.toMatchObject({ code: 'not-found' });
+    expect(has('receipts', 'r1')).toBe(true);
+    expect(deletedFiles).toEqual([]);
+  });
+
+  it('needs an id and reports a missing receipt as not found', async () => {
+    await expect(deleteReceipt({ ...AUTH, data: {} })).rejects.toMatchObject({ code: 'invalid-argument' });
+    await expect(deleteReceipt({ ...AUTH, data: { id: 'nope' } })).rejects.toMatchObject({ code: 'not-found' });
+  });
+
+  it('deletes the owner\'s receipt and its unused photos', async () => {
+    seed('receipts', 'r1', { from: '+14165551234', imagePaths: ['receipts-temporary/SM1/0.jpg', 'receipts-permanent/SM1/1.jpg'] });
+    await expect(deleteReceipt({ ...AUTH, data: { id: 'r1' } })).resolves.toEqual({ id: 'r1', deleted: true });
+    expect(has('receipts', 'r1')).toBe(false);
+    expect(deletedFiles.sort()).toEqual(['receipts-permanent/SM1/1.jpg', 'receipts-temporary/SM1/0.jpg']);
+    expect(has('deleted_statement_charges', 'r1')).toBe(false);
+  });
+
+  it('keeps a photo another receipt or failure still uses, and paths outside receipt storage', async () => {
+    seed('receipts', 'r1', { from: '+14165551234', imagePaths: ['receipts-failed/SM1/0.jpg', 'receipts-temporary/SM2/0.jpg', 'other/../x.jpg'] });
+    seed('processing_failures', 'f1', { from: '+14165551234', imagePaths: ['receipts-failed/SM1/0.jpg'] });
+    seed('receipts', 'r2', { from: '+14165551234', imagePaths: ['receipts-temporary/SM2/0.jpg'] });
+    await deleteReceipt({ ...AUTH, data: { id: 'r1' } });
+    expect(has('receipts', 'r1')).toBe(false);
+    expect(deletedFiles).toEqual([]);
+  });
+
+  it('keeps the statement charges of a deleted receipt so an import does not add them back', async () => {
+    const statement = { account: 'Amex', date: '2026-11-02', amount: 12.5, description: 'LOBLAWS 1234' };
+    const charge = { account: 'Visa', date: '2026-11-03', amount: 9, description: 'TIM HORTONS' };
+    seed('receipts', 'r1', { from: '+14165551234', statement, statementReview: { reason: 'x', charge }, imagePaths: [] });
+    await deleteReceipt({ ...AUTH, data: { id: 'r1' } });
+    expect(fake.store.deleted_statement_charges.get('r1')).toMatchObject({
+      from: '+14165551234', receiptId: 'r1', statement, statementReview: { charge },
+    });
   });
 });
 

@@ -1,5 +1,6 @@
 #!/usr/bin/env node
-// Delete receipts from Firestore.
+// Delete receipts from Firestore, with their unused photos (the same removal
+// as Delete in the web app, lib/receipt-delete.js).
 // Usage:
 //   node scripts/delete.js --id <docId>          — delete one receipt by Firestore ID
 //   node scripts/delete.js --date 2026-05-04     — delete all receipts on a specific date
@@ -8,6 +9,7 @@
 
 const admin = require('firebase-admin');
 const { initializeAdminApp } = require('../lib/admin');
+const { removeReceipt } = require('../lib/receipt-delete');
 const readline = require('readline');
 
 initializeAdminApp();
@@ -41,10 +43,9 @@ async function deletedocs(docs, label) {
     if (ans !== 'yes') { console.log('Aborted.'); process.exit(0); }
   }
 
-  const batch = db.batch();
-  for (const doc of docs) batch.delete(doc.ref);
-  await batch.commit();
-  console.log(`\nDeleted ${docs.length} receipt(s).`);
+  let photos = 0;
+  for (const doc of docs) photos += (await removeReceipt(db, doc.id, doc.data())).deletedImages;
+  console.log(`\nDeleted ${docs.length} receipt(s) and ${photos} photo(s).`);
 }
 
 async function run() {

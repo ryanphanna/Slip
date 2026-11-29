@@ -10,6 +10,7 @@ const { isAllowed } = require('./allowlist');
 const importTokens = require('./import-tokens');
 const { monthStatsFromDocs, loadAllReceipts, isMonthKey, shiftMonthKey, topMerchants } = require('./query');
 const { pointsFromDocs } = require('./loyalty');
+const { removeReceipt } = require('./receipt-delete');
 
 const EDITABLE_FIELDS = new Set([
   'merchant', 'location', 'date', 'total', 'subtotal', 'tax', 'category',
@@ -156,6 +157,23 @@ async function updateReceipt(request) {
   await ref.set({ ...next, ...writtenNotes, ...deletes, editedAt: FieldValue.serverTimestamp() }, { merge: true });
   // Cleared fields come back as null so the web app drops them from its copy.
   return { id, ...next, ...notes, ...Object.fromEntries(cleared.map((field) => [field, null])) };
+}
+
+// Deletes one of the caller's receipts and its unused photos (RYN-865).
+// Someone else's receipt reads as not found, the same as getReceipt.
+async function deleteReceipt(request) {
+  const { phone } = requireAuth(request);
+  const id = String(request.data?.id || '');
+  if (!id) throw invalidArgument('Receipt id is required');
+  const db = admin.firestore();
+  const doc = await db.collection('receipts').doc(id).get();
+  if (!doc.exists || doc.get('from') !== phone) {
+    const error = new Error('Receipt not found');
+    error.code = 'not-found';
+    throw error;
+  }
+  await removeReceipt(db, id, doc.data());
+  return { id, deleted: true };
 }
 
 async function getReceiptImageUrls(request) {
@@ -590,6 +608,7 @@ module.exports = {
   listReceipts,
   getReceipt,
   updateReceipt,
+  deleteReceipt,
   listFlaggedReceipts,
   exportReceipts,
   EXPORT_MAX_RECEIPTS,

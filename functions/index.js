@@ -396,6 +396,7 @@ function callable(handler, options = {}) {
 exports.listReceipts = callable(webApi.listReceipts);
 exports.getReceipt = callable(webApi.getReceipt);
 exports.updateReceipt = callable(webApi.updateReceipt);
+exports.deleteReceipt = callable(webApi.deleteReceipt);
 exports.listFlaggedReceipts = callable(webApi.listFlaggedReceipts);
 exports.exportReceipts = callable(webApi.exportReceipts);
 exports.getReceiptImageUrls = callable(webApi.getReceiptImageUrls);

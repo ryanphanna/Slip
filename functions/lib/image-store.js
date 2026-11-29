@@ -56,4 +56,25 @@ async function saveFailedImages(images, messageSid) {
   return saveImageFiles(images, messageSid, config.STORAGE_PREFIX_FAILED);
 }
 
-module.exports = { saveImages, saveFailedImages };
+// Decides what to do with one stored photo when the receipt or failure that
+// used it is being deleted. Returns 'delete', 'shared' (another receipt or
+// failure still uses it) or 'skip' (outside `prefixes`, or we could not be
+// sure). `receiptId` / `failureId` are the documents being deleted, which
+// don't count as still using it.
+async function classifyImage(db, path, { prefixes, receiptId = null, failureId = null }) {
+  if (typeof path !== 'string' || path.includes('..') || !prefixes.some((prefix) => path.startsWith(`${prefix}/`))) return 'skip';
+  try {
+    const receipts = await db.collection('receipts').where('imagePaths', 'array-contains', path).limit(2).get();
+    if (receipts.docs.some((d) => d.id !== receiptId)) return 'shared';
+    const failures = await db.collection('processing_failures').where('imagePaths', 'array-contains', path).limit(2).get();
+    if (failures.docs.some((d) => d.id !== failureId)) return 'shared';
+    return 'delete';
+  } catch (_) {
+    return 'skip';
+  }
+}
+
+// Every prefix a receipt's photos can be stored under.
+const RECEIPT_IMAGE_PREFIXES = [config.STORAGE_PREFIX_TEMPORARY, config.STORAGE_PREFIX_PERMANENT, config.STORAGE_PREFIX_FAILED];
+
+module.exports = { saveImages, saveFailedImages, classifyImage, RECEIPT_IMAGE_PREFIXES };
