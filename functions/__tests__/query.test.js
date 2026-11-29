@@ -118,6 +118,19 @@ describe('subscriptionsFromDocs', () => {
     expect(result.totalMonthlyOverhead).toBe(100);
   });
 
+  it('leaves rent out, by merchant or sub-category, but keeps other Home charges', () => {
+    const result = subscriptionsFromDocs([
+      { merchant: 'Rent', total: 2000, category: 'Home', subCategory: 'Rent', isSubscription: true, createdAt: sent('2026-06-01T12:00:00Z') },
+      { merchant: 'Landlord Co', total: 1800, category: 'Home', subCategory: 'rent', isSubscription: true, createdAt: sent('2026-06-01T12:00:00Z') },
+      { merchant: ' rent ', total: 1500, isSubscription: true, createdAt: sent('2026-06-01T12:00:00Z') },
+      { merchant: 'Rogers', total: 100, category: 'Home', subCategory: 'Internet', isSubscription: true, createdAt: sent('2026-06-01T12:00:00Z') },
+    ], now);
+    expect(result.subscriptions.map((s) => s.merchant)).toEqual(['Rogers']);
+    expect(result.endedSubscriptions).toEqual([]);
+    expect(result.totalMonthlyOverhead).toBe(100);
+    expect(result.totalYearlyCost).toBe(1200);
+  });
+
   it('keeps other currencies out of the CAD overhead', () => {
     const result = subscriptionsFromDocs([
       { merchant: 'GitHub', total: 4, isSubscription: true, currency: 'USD', createdAt: sent('2026-06-10T12:00:00Z') },

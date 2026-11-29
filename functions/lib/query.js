@@ -290,13 +290,20 @@ function subscriptionRow(merchant, charges, today) {
 // and yearly cost. `subscriptions` are the ones still charging, biggest
 // monthly cost first; `endedSubscriptions` the ones that seem to have
 // stopped. The overhead is the active monthly cost in CAD, other currencies
-// apart in `overheadByCurrency`. Transfer and Income are never subscriptions.
+// apart in `overheadByCurrency`. Transfer, Income and Rent are never subscriptions.
+function isRent(data) {
+  const is = (v) => typeof v === 'string' && v.trim().toLowerCase() === 'rent';
+  return is(data.subCategory) || is(data.merchant);
+}
+
 function subscriptionsFromDocs(docs, now = new Date()) {
   const byStore = new Map();
   for (const data of docs) {
     if (data.isSubscription !== true || !data.merchant || data.total == null || !isSpending(data)) continue;
     // A refund from a subscription store is not a charge.
     if (data.type === 'refund') continue;
+    // Rent is housing, not a subscription.
+    if (isRent(data)) continue;
     const day = countedDate(data);
     if (!day) continue;
     const merchant = normalizeMerchant(data.merchant);
