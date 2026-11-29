@@ -1433,6 +1433,33 @@ button:hover {
   height: 96px;
 }
 
+/* Subscriptions (RYN-867) */
+
+.section-card .subscription-total {
+  margin: -.25rem 0 .75rem;
+}
+
+.subscription-cost {
+  display: grid;
+  flex: none;
+  text-align: right;
+}
+
+.subscription-cost small {
+  font-size: .8rem;
+}
+
+.subscriptions-ended {
+  margin-top: 1rem;
+}
+
+.subscriptions-ended summary {
+  color: #625c51;
+  cursor: pointer;
+  font-size: .9rem;
+  margin-bottom: .5rem;
+}
+
 /* Points page */
 
 .points-intro {

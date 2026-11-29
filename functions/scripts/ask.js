@@ -48,7 +48,7 @@ function getConfig(name) {
 
 const SUBSCRIPTIONS_TOOL = {
   name: 'get_subscriptions',
-  description: 'Recurring subscriptions charged in the last 60 days, one per store, with the monthly overhead (CAD; other currencies listed separately).',
+  description: 'Recurring subscriptions, one per store, with how often each charges, its typical amount, last charge and monthly and yearly cost, plus ones that seem to have ended and the monthly overhead (CAD; other currencies listed separately).',
   inputSchema: { type: 'object', properties: {} },
 };
 

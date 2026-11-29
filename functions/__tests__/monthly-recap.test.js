@@ -264,6 +264,25 @@ describe('getYearSummary (RYN-869)', () => {
   });
 });
 
+describe('getSubscriptions (RYN-867)', () => {
+  const { getSubscriptions } = require('../lib/web-api');
+
+  it("lists only the caller's recurring charges, statement entries included", async () => {
+    seed('n1', { date: '2026-08-12', total: 16.99, merchant: 'Netflix', category: 'Entertainment', isSubscription: true });
+    seed('n2', { date: '2026-09-12', total: 16.99, merchant: 'Netflix', category: 'Entertainment', isSubscription: true, source: { client: 'statement' } });
+    seed('c1', { date: '2026-09-12', total: 80, merchant: 'Costco', category: 'Grocery' });
+    seed('x1', { from: OTHER, date: '2026-09-12', total: 99, merchant: 'Someone else', isSubscription: true });
+    const result = await getSubscriptions({ ...AUTH, data: {} });
+    expect(result.subscriptions).toEqual([expect.objectContaining({ merchant: 'Netflix', chargeCount: 2, lastBilled: '2026-09-12', frequency: 'monthly', monthlyCost: 16.99 })]);
+    expect(result.totalMonthlyOverhead).toBe(16.99);
+    expect(JSON.stringify(result)).not.toContain('Someone else');
+  });
+
+  it('requires sign-in', async () => {
+    await expect(getSubscriptions({ auth: null, data: {} })).rejects.toMatchObject({ code: 'unauthenticated' });
+  });
+});
+
 describe('budgets on the recap (RYN-866)', () => {
   const { setCategoryBudget } = require('../lib/web-api');
   const { getBudgetReport } = require('../lib/budget');

@@ -62,23 +62,49 @@ describe('subscriptionsFromDocs', () => {
   const now = new Date('2026-06-15T12:00:00Z');
   const sent = (iso) => ({ toDate: () => new Date(iso) });
 
-  it('keeps the latest charge per store and adds up the CAD overhead', () => {
+  it('gives one row per store with the latest charge, typical amount and cost, and adds up the CAD overhead', () => {
     const result = subscriptionsFromDocs([
       { merchant: 'Netflix', total: 19.99, category: 'Entertainment', isSubscription: true, currency: 'CAD', createdAt: sent('2026-06-01T12:00:00Z') },
       { merchant: 'Spotify', total: 10.99, category: 'Entertainment', isSubscription: true, currency: 'CAD', createdAt: sent('2026-06-02T12:00:00Z') },
       { merchant: 'Netflix', total: 16.99, category: 'Entertainment', isSubscription: true, currency: 'CAD', createdAt: sent('2026-05-01T12:00:00Z') },
     ], now);
-    expect(result.totalMonthlyOverhead).toBe(30.98);
+    expect(result.totalMonthlyOverhead).toBe(29.48);
+    expect(result.totalYearlyCost).toBe(353.76);
     expect(result.currency).toBe('CAD');
-    expect(result.subscriptions).toEqual(expect.arrayContaining([
-      { merchant: 'Netflix', amount: 19.99, category: 'Entertainment', currency: 'CAD', lastBilled: '2026-06-01' },
-      { merchant: 'Spotify', amount: 10.99, category: 'Entertainment', currency: 'CAD', lastBilled: '2026-06-02' },
-    ]));
-    expect(result.subscriptions).toHaveLength(2);
+    expect(result.subscriptions).toEqual([
+      { merchant: 'Netflix', amount: 19.99, category: 'Entertainment', currency: 'CAD', lastBilled: '2026-06-01', typicalAmount: 18.49, frequency: 'monthly', everyDays: 31, chargeCount: 2, monthlyCost: 18.49, yearlyCost: 221.88, active: true },
+      // One charge so far: taken as monthly.
+      { merchant: 'Spotify', amount: 10.99, category: 'Entertainment', currency: 'CAD', lastBilled: '2026-06-02', typicalAmount: 10.99, frequency: 'monthly', everyDays: null, chargeCount: 1, monthlyCost: 10.99, yearlyCost: 131.88, active: true },
+    ]);
+    expect(result.endedSubscriptions).toEqual([]);
     expect(result).not.toHaveProperty('overheadByCurrency');
   });
 
-  it('leaves out old charges, non-subscriptions, Transfer and Income', () => {
+  it('dates charges by the printed date, so imported statement entries land on their charge day', () => {
+    const imported = sent('2026-06-14T12:00:00Z');
+    const result = subscriptionsFromDocs([
+      { merchant: 'Rogers', total: 95, date: '2026-04-03', isSubscription: true, source: { client: 'statement' }, createdAt: imported },
+      { merchant: 'Rogers', total: 105, date: '2026-05-03', isSubscription: true, source: { client: 'statement' }, createdAt: imported },
+      { merchant: 'Rogers', total: 100, date: '2026-06-03', isSubscription: true, source: { client: 'statement' }, createdAt: imported },
+      { merchant: 'Rogers', total: 100, date: '2026-06-05', type: 'refund', isSubscription: true, createdAt: imported },
+    ], now);
+    expect(result.subscriptions).toEqual([expect.objectContaining({ merchant: 'Rogers', amount: 100, lastBilled: '2026-06-03', typicalAmount: 100, chargeCount: 3, frequency: 'monthly' })]);
+  });
+
+  it('works out yearly and weekly charges and their monthly cost', () => {
+    const result = subscriptionsFromDocs([
+      { merchant: 'Costco Membership', total: 120, date: '2025-07-01', isSubscription: true },
+      { merchant: 'Costco Membership', total: 120, date: '2026-07-01', isSubscription: true },
+      { merchant: 'Bakery Box', total: 10, date: '2026-05-25', isSubscription: true },
+      { merchant: 'Bakery Box', total: 10, date: '2026-06-01', isSubscription: true },
+      { merchant: 'Bakery Box', total: 10, date: '2026-06-08', isSubscription: true },
+    ], now);
+    const byName = Object.fromEntries(result.subscriptions.map((s) => [s.merchant, s]));
+    expect(byName['Costco Membership']).toMatchObject({ frequency: 'yearly', monthlyCost: 10, yearlyCost: 120 });
+    expect(byName['Bakery Box']).toMatchObject({ frequency: 'weekly', everyDays: 7, monthlyCost: 43.48 });
+  });
+
+  it('moves stores that stopped charging to endedSubscriptions, out of the overhead', () => {
     const result = subscriptionsFromDocs([
       { merchant: 'Gym', total: 50, isSubscription: true, createdAt: sent('2026-03-01T12:00:00Z') },
       { merchant: 'Costco', total: 100, isSubscription: false, createdAt: sent('2026-06-10T12:00:00Z') },
@@ -87,6 +113,8 @@ describe('subscriptionsFromDocs', () => {
       { merchant: 'NoDate', total: 5, isSubscription: true },
     ], now);
     expect(result.subscriptions.map((s) => s.merchant)).toEqual(['Rogers']);
+    expect(result.endedSubscriptions.map((s) => s.merchant)).toEqual(['Gym']);
+    expect(result.endedSubscriptions[0]).toMatchObject({ active: false, lastBilled: '2026-03-01' });
     expect(result.totalMonthlyOverhead).toBe(100);
   });
 

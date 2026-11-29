@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import AlsoSpent from '../components/AlsoSpent.jsx';
 import CategoryBar from '../components/CategoryBar.jsx';
 import { call } from '../firebase.js';
-import { countLabel, formatMoney } from '../format.js';
+import { countLabel, formatListDate, formatMoney } from '../format.js';
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
@@ -20,6 +20,60 @@ function MonthChart({ months }) {
       </div>;
     })}
   </div>;
+}
+
+// "Monthly", "Every 12 days", "Monthly (1 charge so far)".
+function howOften(s) {
+  const label = s.frequency === 'irregular' ? `Every ${s.everyDays} days` : s.frequency[0].toUpperCase() + s.frequency.slice(1);
+  return s.chargeCount === 1 ? `${label} (1 charge so far)` : label;
+}
+
+function SubscriptionRow({ s }) {
+  const money = (value) => formatMoney(value, s.currency || 'CAD');
+  return <li>
+    <span className="recap-store-name">
+      {s.merchant}
+      <small className="muted">{howOften(s)} · typically {money(s.typicalAmount)} · last charged {formatListDate(s.lastBilled)}</small>
+    </span>
+    <span className="subscription-cost">
+      <strong>{money(s.monthlyCost)}/mo</strong>
+      <small className="muted">{money(s.yearlyCost)}/yr</small>
+    </span>
+  </li>;
+}
+
+// Recurring charges from receipts and statements (RYN-867), dated by the
+// printed date. Ones that seem to have stopped sit apart, out of the totals.
+function Subscriptions({ version }) {
+  const [result, setResult] = useState(null);
+  const [error, setError] = useState('');
+
+  useEffect(() => {
+    let current = true;
+    call('getSubscriptions')
+      .then((data) => { if (current) setResult(data); })
+      .catch((err) => { if (current) setError(err.message || 'Could not load subscriptions.'); });
+    return () => { current = false; };
+  }, [version]);
+
+  if (error) return <p className="error">{error}</p>;
+  if (!result) return null;
+  const { subscriptions, endedSubscriptions = [] } = result;
+  const others = Object.entries(result.overheadByCurrency || {});
+  return <article className="card section-card">
+    <h3>Subscriptions</h3>
+    {subscriptions.length === 0
+      ? <p className="muted">No recurring charges found.</p>
+      : <>
+        <p className="subscription-total"><strong>{formatMoney(result.totalMonthlyOverhead)} a month</strong> <span className="muted">· {formatMoney(result.totalYearlyCost)} a year</span></p>
+        {others.length > 0 && <p className="muted">Also: {others.map(([code, amount]) => `${formatMoney(amount, code)} a month`).join(', ')}</p>}
+        <ul className="recap-stores">{subscriptions.map((s) => <SubscriptionRow key={s.merchant} s={s} />)}</ul>
+      </>}
+    {endedSubscriptions.length > 0 && <details className="subscriptions-ended">
+      <summary>{countLabel(endedSubscriptions.length, 'subscription')} may have ended</summary>
+      <ul className="recap-stores">{endedSubscriptions.map((s) => <SubscriptionRow key={s.merchant} s={s} />)}</ul>
+    </details>}
+  </article>;
 }
 
 // A year of spending (RYN-869): the total, each month, categories and top
@@ -72,5 +126,7 @@ export default function SpendingView({ version }) {
         </li>)}
       </ol>
     </article>}
+
+    <Subscriptions version={version} />
   </section>;
 }

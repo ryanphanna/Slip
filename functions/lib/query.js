@@ -233,34 +233,93 @@ function dateKey(date) {
   return [date.getFullYear(), String(date.getMonth() + 1).padStart(2, '0'), String(date.getDate()).padStart(2, '0')].join('-');
 }
 
-const SUBSCRIPTION_WINDOW_DAYS = 60;
+const DAY_MS = 24 * 60 * 60 * 1000;
+const MONTH_DAYS = 365.25 / 12;
+// How often a charge repeats, from the usual gap in days between charges.
+// `upTo` is the longest gap that still counts; `days` is the nominal period.
+const FREQUENCIES = [
+  { frequency: 'weekly', upTo: 10, days: 7 },
+  { frequency: 'every two weeks', upTo: 20, days: 14 },
+  { frequency: 'monthly', upTo: 45, days: MONTH_DAYS },
+  { frequency: 'every two months', upTo: 75, days: MONTH_DAYS * 2 },
+  { frequency: 'every three months', upTo: 135, days: MONTH_DAYS * 3 },
+  { frequency: 'twice a year', upTo: 250, days: MONTH_DAYS * 6 },
+  { frequency: 'yearly', upTo: 450, days: 365.25 },
+];
 
-// Recurring charges sent in the last 60 days, one per store (the latest
-// charge), with the monthly overhead: CAD only, other currencies apart in
-// `overheadByCurrency`. Transfer and Income are never subscriptions.
+function median(values) {
+  const sorted = [...values].sort((a, b) => a - b);
+  const middle = Math.floor(sorted.length / 2);
+  return sorted.length % 2 ? sorted[middle] : (sorted[middle - 1] + sorted[middle]) / 2;
+}
+
+const dayNumber = (day) => Date.parse(`${day}T00:00:00Z`) / DAY_MS;
+
+// One store's recurring charges, oldest first, as a subscription row. A
+// store with one charge so far is taken as monthly.
+function subscriptionRow(merchant, charges, today) {
+  const latest = charges[charges.length - 1];
+  const sameCurrency = charges.filter((c) => currencyOf(c) === currencyOf(latest));
+  const typicalAmount = round2(median(sameCurrency.map((c) => c.total)));
+  const days = [...new Set(charges.map((c) => c.day))].map(dayNumber);
+  const gaps = days.slice(1).map((day, i) => day - days[i]);
+  const everyDays = gaps.length ? Math.round(median(gaps)) : null;
+  const known = everyDays == null ? FREQUENCIES[2] : FREQUENCIES.find((f) => everyDays <= f.upTo);
+  const periodDays = known ? known.days : everyDays;
+  const monthlyCost = round2(typicalAmount * (MONTH_DAYS / periodDays));
+  return {
+    merchant,
+    amount: latest.total,
+    category: latest.category,
+    currency: latest.currency,
+    lastBilled: latest.day,
+    typicalAmount,
+    frequency: known ? known.frequency : 'irregular',
+    everyDays,
+    chargeCount: charges.length,
+    monthlyCost,
+    yearlyCost: round2(monthlyCost * 12),
+    // Not charged for a period and a half (plus two weeks' slack): may have ended.
+    active: today - dayNumber(latest.day) <= periodDays * 1.5 + 14,
+  };
+}
+
+// Recurring charges (receipts and statement entries tagged isSubscription),
+// one row per store, dated by the printed date like every total. Each row has
+// the typical amount, how often it repeats, the last charge and the monthly
+// and yearly cost. `subscriptions` are the ones still charging, biggest
+// monthly cost first; `endedSubscriptions` the ones that seem to have
+// stopped. The overhead is the active monthly cost in CAD, other currencies
+// apart in `overheadByCurrency`. Transfer and Income are never subscriptions.
 function subscriptionsFromDocs(docs, now = new Date()) {
-  const since = now.getTime() - SUBSCRIPTION_WINDOW_DAYS * 24 * 60 * 60 * 1000;
-  const latest = {};
+  const byStore = new Map();
   for (const data of docs) {
     if (data.isSubscription !== true || !data.merchant || data.total == null || !isSpending(data)) continue;
-    const createdTime = data.createdAt?.toDate?.() || new Date(0);
-    if (createdTime.getTime() < since) continue;
+    // A refund from a subscription store is not a charge.
+    if (data.type === 'refund') continue;
+    const day = countedDate(data);
+    if (!day) continue;
     const merchant = normalizeMerchant(data.merchant);
     const key = merchant.toLowerCase();
-    if (!latest[key] || createdTime > latest[key].lastBilled) {
-      latest[key] = { merchant, amount: data.total, category: data.category, currency: data.currency, lastBilled: createdTime };
-    }
+    const store = byStore.get(key) || { merchant, charges: [] };
+    store.charges.push({ ...data, day });
+    byStore.set(key, store);
   }
-  const subscriptions = Object.values(latest).map((s) => ({ ...s, lastBilled: s.lastBilled.toISOString().slice(0, 10) }));
+  const today = dayNumber(dateKey(now));
+  const rows = [...byStore.values()].map(({ merchant, charges }) => subscriptionRow(merchant, charges.sort((a, b) => a.day.localeCompare(b.day)), today));
+  const subscriptions = rows.filter((s) => s.active).sort((a, b) => b.monthlyCost - a.monthlyCost || a.merchant.localeCompare(b.merchant));
+  const endedSubscriptions = rows.filter((s) => !s.active).sort((a, b) => b.lastBilled.localeCompare(a.lastBilled));
   const overheadByCurrency = {};
   for (const s of subscriptions) {
     const code = currencyOf(s);
-    overheadByCurrency[code] = round2((overheadByCurrency[code] || 0) + s.amount);
+    overheadByCurrency[code] = round2((overheadByCurrency[code] || 0) + s.monthlyCost);
   }
   const { [DEFAULT_CURRENCY]: cadOverhead = 0, ...otherOverhead } = overheadByCurrency;
   return {
     subscriptions,
+    endedSubscriptions,
     totalMonthlyOverhead: cadOverhead,
+    totalYearlyCost: round2(cadOverhead * 12),
     currency: DEFAULT_CURRENCY,
     ...(Object.keys(otherOverhead).length ? { overheadByCurrency: otherOverhead } : {}),
   };
