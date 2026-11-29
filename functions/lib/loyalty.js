@@ -1,5 +1,6 @@
 const { countedDate } = require('./query');
 const { normalizeMerchant } = require('./validate');
+const { round2 } = require('./money');
 
 // Published till-redemption rates, checked 2026-10-29. Promo redemption
 // events only ever beat these, so the value shown is a floor ("at least").
@@ -75,14 +76,14 @@ function pointsFromDocs(docs, today = new Date()) {
       return {
       name: program.name,
       rate,
-      worthAtLeast: rate && balance != null ? Math.round((balance * rate.dollars / rate.points) * 100) / 100 : null,
+      worthAtLeast: rate && balance != null ? round2(balance * rate.dollars / rate.points) : null,
       stores: [...program.stores.values()].map(displayName).sort(),
       receiptCount: program.receiptCount,
       balance: program.latest ? program.latest.balance : null,
       balanceDate: program.latest ? program.latest.day : null,
       balanceStore: program.latest ? displayName(program.stores.get(program.latest.storeKey)) : null,
       balanceReceiptId: program.latest ? program.latest.receiptId : null,
-      earnedByMonth: months.map((monthKey) => ({ monthKey, points: Math.round((program.earnedByMonth[monthKey] || 0) * 100) / 100 })),
+      earnedByMonth: months.map((monthKey) => ({ monthKey, points: round2(program.earnedByMonth[monthKey] || 0) })),
       };
     })
     // Programs with a balance first, then most recently updated.

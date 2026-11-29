@@ -2,9 +2,9 @@ const logger = require('firebase-functions/logger');
 const { sendSms, fetchMedia } = require('./twilio');
 const { parseReceiptFromBase64, parseReceiptFromText, groupReceiptPhotos, photoReadNothing } = require('./receipt');
 const { saveReceipt, saveProcessingFailure } = require('./store');
-const { getLastReceipt, aggregateSpendingByCategory, currentMonthDocs } = require('./query');
+const { getLastReceipt } = require('./query');
 const { saveImages, saveFailedImages } = require('./image-store');
-const { getBudget } = require('./budget');
+const { getCategoryBudgetStatus } = require('./budget');
 const { isSpending } = require('./categories');
 const { formatMoney, currencyOf, DEFAULT_CURRENCY } = require('./money');
 const { readReceipt, checkReceipt, flagNotes } = require('./receipt-checks');
@@ -147,20 +147,15 @@ function processReceiptMessage({ body, from, maskedFrom, messageSid, numMedia })
         // Budgets are CAD spending limits, so a non-CAD, Transfer or Income entry gets no budget status.
         if (receipt.category && isSpending(receipt) && receiptCurrency === DEFAULT_CURRENCY) {
           try {
-            const budget = await getBudget(from, receipt.category);
-            if (budget && budget.limit > 0) {
-              const docs = await currentMonthDocs(from);
-              const { categories } = aggregateSpendingByCategory(docs);
-              const spentKey = Object.keys(categories).find(k => k.toLowerCase() === receipt.category.toLowerCase());
-              const spent = spentKey ? categories[spentKey] : 0;
+            const budget = await getCategoryBudgetStatus(from, receipt.category);
+            if (budget) {
+              const { spent, limit, remaining } = budget;
+              const budgetLine = `\nBudget: ${formatMoney(spent)}/${formatMoney(limit)} spent`;
 
-              const remaining = Math.round((budget.limit - spent) * 100) / 100;
-              const budgetLine = `\nBudget: $${spent.toFixed(2)}/$${budget.limit.toFixed(2)} spent`;
-
-              if (spent > budget.limit) {
-                message += `${budgetLine} (⚠️ over by $${Math.abs(remaining).toFixed(2)})`;
+              if (spent > limit) {
+                message += `${budgetLine} (⚠️ over by ${formatMoney(Math.abs(remaining))})`;
               } else {
-                message += `${budgetLine} ($${remaining.toFixed(2)} left)`;
+                message += `${budgetLine} (${formatMoney(remaining)} left)`;
               }
             }
           } catch (budgetErr) {

@@ -3,6 +3,12 @@
 // other currency is reported separately. A missing currency counts as CAD.
 const DEFAULT_CURRENCY = 'CAD';
 
+// Rounds to cents: 12.345 -> 12.35. Kept exactly as the copies it replaced
+// (no EPSILON nudge), so stored and displayed amounts do not shift.
+function round2(n) {
+  return Math.round(n * 100) / 100;
+}
+
 function currencyOf(doc) {
   const code = typeof doc?.currency === 'string' ? doc.currency.trim().toUpperCase() : '';
   return /^[A-Z]{3}$/.test(code) ? code : DEFAULT_CURRENCY;
@@ -29,4 +35,4 @@ function alsoSpentLine(byCurrency, { note } = {}) {
   return `Also spent: ${parts.join(', ')}${note ? ` (${note})` : ''}`;
 }
 
-module.exports = { DEFAULT_CURRENCY, currencyOf, formatMoney, alsoSpentLine };
+module.exports = { DEFAULT_CURRENCY, round2, currencyOf, formatMoney, alsoSpentLine };

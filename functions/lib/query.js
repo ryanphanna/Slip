@@ -1,5 +1,5 @@
 const admin = require('firebase-admin');
-const { DEFAULT_CURRENCY, currencyOf } = require('./money');
+const { DEFAULT_CURRENCY, currencyOf, round2 } = require('./money');
 const { isSpending, isSpendingCategory } = require('./categories');
 
 function findLatestReceiptForSender(snapshotDocs, from) {
@@ -41,11 +41,11 @@ function aggregateOneCurrency(docs) {
   // Round values to 2 decimal places
   const roundedCategories = {};
   for (const [cat, amt] of Object.entries(categories)) {
-    roundedCategories[cat] = Math.round(amt * 100) / 100;
+    roundedCategories[cat] = round2(amt);
   }
 
   return {
-    total: Math.round(total * 100) / 100,
+    total: round2(total),
     categories: roundedCategories,
   };
 }
@@ -158,7 +158,7 @@ function topMerchants(docs) {
     byKey.set(key, entry);
   }
   return [...byKey.values()]
-    .map((entry) => ({ ...entry, total: Math.round(entry.total * 100) / 100 }))
+    .map((entry) => ({ ...entry, total: round2(entry.total) }))
     .filter((entry) => entry.total > 0)
     .sort((a, b) => b.total - a.total || a.name.localeCompare(b.name))
     .slice(0, TOP_MERCHANT_LIMIT);

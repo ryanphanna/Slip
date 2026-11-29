@@ -1,6 +1,8 @@
 // Helpers for loading a receipts file made by an AI assistant from receipt
 // emails (docs/AI_RECEIPTS.md, CIV-1159).
 
+const { round2 } = require('./money');
+
 const DAY_MS = 86400000;
 const STOP_WORDS = new Set(['the', 'and', 'inc', 'ltd', 'canada', 'store', 'cafe']);
 
@@ -51,7 +53,6 @@ function matchExisting(receipts, existing, { maxDays = 2 } = {}) {
   return matches;
 }
 
-const cents = (n) => Math.round(n * 100) / 100;
 
 // Item prices are line totals in Slip. When an assistant wrote unit prices
 // with a quantity instead, and only the line totals add up to the subtotal
@@ -64,7 +65,7 @@ function lineTotalItems(receipt) {
     : receipt.tax == null ? receipt.total : null;
   if (typeof target !== 'number') return items;
   const sum = (list) => list.reduce((total, item) => total + (item.price || 0), 0);
-  const lines = items.map((item) => ({ ...item, price: cents((item.price || 0) * (item.quantity || 1)) }));
+  const lines = items.map((item) => ({ ...item, price: round2((item.price || 0) * (item.quantity || 1)) }));
   const close = (a) => Math.abs(a - target) <= 0.05;
   return close(sum(lines)) && !close(sum(items)) ? lines : items;
 }

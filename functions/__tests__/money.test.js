@@ -1,4 +1,14 @@
-const { currencyOf, formatMoney, alsoSpentLine } = require('../lib/money');
+const { currencyOf, formatMoney, alsoSpentLine, round2 } = require('../lib/money');
+
+describe('round2', () => {
+  it('rounds to cents the same way the old inline copies did', () => {
+    expect(round2(12.345)).toBe(Math.round(12.345 * 100) / 100);
+    expect(round2(1.005)).toBe(Math.round(1.005 * 100) / 100);
+    expect(round2(0.1 + 0.2)).toBe(0.3);
+    expect(round2(-4.567)).toBe(-4.57);
+    expect(round2(10)).toBe(10);
+  });
+});
 
 describe('money helpers', () => {
   it('treats missing or invalid currency as CAD', () => {

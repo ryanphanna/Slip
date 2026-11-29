@@ -69,6 +69,7 @@ jest.mock('../lib/allowlist', () => ({
 jest.mock('../lib/budget', () => ({
   setBudget: jest.fn(),
   getBudget: jest.fn(),
+  getCategoryBudgetStatus: jest.fn(),
   getBudgetReport: jest.fn(),
   getBudgetStatus: jest.fn(),
 }));

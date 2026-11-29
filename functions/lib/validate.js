@@ -2,6 +2,7 @@ const config = require('./config');
 
 const { VALID_CATEGORIES } = require('./categories');
 const { invalidArgument } = require('./errors');
+const { round2 } = require('./money');
 const VALID_TYPES = ['purchase', 'refund'];
 
 function normalizeMerchant(name) {
@@ -234,7 +235,7 @@ function normalizeItemPatch(patch) {
 function toNumber(val) {
   const n = parseFloat(val);
   // Allow negative numbers so refunds can have negative totals/items
-  return isFinite(n) ? Math.round(n * 100) / 100 : null;
+  return isFinite(n) ? round2(n) : null;
 }
 
 module.exports = { validateReceipt, normalizeMerchant, extractIkeaItemNumber, VALID_CATEGORIES, VALID_TYPES, isRealDate, dateLooksWrong, totalsLookWrong, itemsLookMissing, localDateString, normalizeEditPatch, normalizeItemPatch };

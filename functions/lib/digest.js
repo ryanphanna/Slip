@@ -1,9 +1,9 @@
 const admin = require('firebase-admin');
 const { aggregateSpendingByCategory, getLastMonthStats, currentMonthDocs } = require('./query');
-const { getAllBudgets } = require('./budget');
+const { getAllBudgets, spentIn } = require('./budget');
 const { getSettings } = require('./settings');
 const { sendSms } = require('./twilio');
-const { alsoSpentLine } = require('./money');
+const { alsoSpentLine, formatMoney } = require('./money');
 
 async function sendMonthlyDigest(from) {
   const settings = await getSettings(from);
@@ -17,12 +17,12 @@ async function sendMonthlyDigest(from) {
 
   const breakdown = Object.entries(stats.categories)
     .sort((a, b) => b[1] - a[1])
-    .map(([cat, amt]) => `${cat}: $${amt.toFixed(2)}`)
+    .map(([cat, amt]) => `${cat}: ${formatMoney(amt)}`)
     .join('\n');
 
   const receiptWord = stats.count === 1 ? 'receipt' : 'receipts';
   const alsoSpent = alsoSpentLine(stats.byCurrency);
-  const message = `${stats.month} recap: $${stats.total.toFixed(2)} across ${stats.count} ${receiptWord}${breakdown ? `\n\n${breakdown}` : ''}${alsoSpent ? `\n\n${alsoSpent}` : ''}`;
+  const message = `${stats.month} recap: ${formatMoney(stats.total)} across ${stats.count} ${receiptWord}${breakdown ? `\n\n${breakdown}` : ''}${alsoSpent ? `\n\n${alsoSpent}` : ''}`;
   await sendSms(from, message);
   await notificationRef.set({
     from,
@@ -49,11 +49,10 @@ async function sendWeeklyBudgetCheck(from) {
 
   const lines = budgets
     .map(b => {
-      const spentKey = Object.keys(spentMap).find(k => k.toLowerCase() === b.category.toLowerCase());
-      const spent = spentKey ? spentMap[spentKey] : 0;
+      const spent = spentIn(spentMap, b.category);
       const pct = b.limit > 0 ? Math.round((spent / b.limit) * 100) : 0;
       const flag = spent > b.limit ? '⚠️ ' : pct >= 80 ? '🔶 ' : '';
-      return { line: `${flag}${b.category}: $${spent.toFixed(2)} / $${b.limit.toFixed(2)} (${pct}%)`, over: spent > b.limit, near: pct >= 80 };
+      return { line: `${flag}${b.category}: ${formatMoney(spent)} / ${formatMoney(b.limit)} (${pct}%)`, over: spent > b.limit, near: pct >= 80 };
     })
     .sort((a, b) => (b.over ? 1 : 0) - (a.over ? 1 : 0) || (b.near ? 1 : 0) - (a.near ? 1 : 0))
     .map(r => r.line);

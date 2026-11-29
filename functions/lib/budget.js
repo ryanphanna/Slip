@@ -1,6 +1,7 @@
 const admin = require('firebase-admin');
 const { aggregateSpendingByCategory, currentMonthDocs } = require('./query');
 const { isSpendingCategory } = require('./categories');
+const { round2 } = require('./money');
 
 function getDocId(from, category) {
   const safeFrom = (from || 'unknown').replace(/[^a-zA-Z0-9]/g, '');
@@ -32,6 +33,14 @@ async function getBudget(from, category) {
   return doc.exists ? doc.data() : null;
 }
 
+// This month's spend in `category` from aggregateSpendingByCategory's
+// `categories` map, matching the name case-insensitively (0 when none).
+function spentIn(categories, category) {
+  const wanted = String(category || '').toLowerCase();
+  const key = Object.keys(categories || {}).find(k => k.toLowerCase() === wanted);
+  return key ? categories[key] : 0;
+}
+
 async function getAllBudgets(from) {
   const db = admin.firestore();
   const snapshot = await db.collection('budgets')
@@ -59,14 +68,12 @@ async function getBudgetStatus(from) {
   
   // 1. Add categories with budgets
   for (const b of budgets) {
-    const catLower = b.category.toLowerCase();
-    const spentKey = Object.keys(spentMap).find(k => k.toLowerCase() === catLower);
-    const spent = spentKey ? spentMap[spentKey] : 0;
+    const spent = spentIn(spentMap, b.category);
     report.push({
       category: b.category,
       limit: b.limit,
       spent,
-      remaining: Math.round((b.limit - spent) * 100) / 100,
+      remaining: round2(b.limit - spent),
       percentage: b.limit > 0 ? Math.round((spent / b.limit) * 100) : 0,
     });
   }
@@ -78,7 +85,7 @@ async function getBudgetStatus(from) {
         category: cat,
         limit: 0,
         spent,
-        remaining: Math.round(-spent * 100) / 100,
+        remaining: round2(-spent),
         percentage: 0,
       });
     }
@@ -87,8 +94,18 @@ async function getBudgetStatus(from) {
   return { report, otherSpend: byCurrency || {} };
 }
 
+// One category's budget this month for a receipt confirmation, or null when
+// it has no budget above 0. Reads the month's receipts only when there is one.
+async function getCategoryBudgetStatus(from, category) {
+  const budget = await getBudget(from, category);
+  if (!budget || !(budget.limit > 0)) return null;
+  const { categories } = aggregateSpendingByCategory(await currentMonthDocs(from));
+  const spent = spentIn(categories, category);
+  return { category: budget.category, limit: budget.limit, spent, remaining: round2(budget.limit - spent) };
+}
+
 async function getBudgetReport(from) {
   return (await getBudgetStatus(from)).report;
 }
 
-module.exports = { setBudget, getBudget, getAllBudgets, getBudgetReport, getBudgetStatus };
+module.exports = { setBudget, getBudget, getAllBudgets, getBudgetReport, getBudgetStatus, getCategoryBudgetStatus, spentIn };

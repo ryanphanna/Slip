@@ -201,7 +201,7 @@ exports.sms = onRequest(
           const receiptWord = stats.count === 1 ? 'receipt' : 'receipts';
           const hint = bodyText === 'TOTAL' ? '\n\nSend TOTAL MONTH or TOTAL YEAR for other ranges.' : '';
           const alsoSpent = alsoSpentLine(stats.byCurrency);
-          let message = `${label}: $${stats.total.toFixed(2)} (${stats.count} ${receiptWord})${alsoSpent ? `\n${alsoSpent}` : ''}${hint}`;
+          let message = `${label}: ${formatMoney(stats.total)} (${stats.count} ${receiptWord})${alsoSpent ? `\n${alsoSpent}` : ''}${hint}`;
 
           try {
             const report = await getBudgetReport(from);
@@ -225,10 +225,10 @@ exports.sms = onRequest(
           const stats = await getMonthlyStats(from);
           const breakdown = Object.entries(stats.categories)
             .sort((a, b) => b[1] - a[1])
-            .map(([cat, amt]) => `${cat}: $${amt.toFixed(2)}`)
+            .map(([cat, amt]) => `${cat}: ${formatMoney(amt)}`)
             .join('\n');
           const alsoSpent = alsoSpentLine(stats.byCurrency);
-          await sendSms(from, `${stats.month} Summary:\n${breakdown}\n\nTotal: $${stats.total.toFixed(2)}${alsoSpent ? `\n\n${alsoSpent}` : ''}`);
+          await sendSms(from, `${stats.month} Summary:\n${breakdown}\n\nTotal: ${formatMoney(stats.total)}${alsoSpent ? `\n\n${alsoSpent}` : ''}`);
           res.set('Content-Type', 'text/xml');
           res.send('<Response/>');
           return;
@@ -254,7 +254,7 @@ exports.sms = onRequest(
             await sendSms(from, 'No active budgets. Set one via: BUDGET <category> <limit>');
           } else {
             const lines = activeBudgets
-              .map(r => `${r.category}: $${r.spent.toFixed(2)} / $${r.limit.toFixed(2)} (${r.percentage}%)`)
+              .map(r => `${r.category}: ${formatMoney(r.spent)} / ${formatMoney(r.limit)} (${r.percentage}%)`)
               .join('\n');
             const alsoSpent = alsoSpentLine(otherSpend, { note: 'not counted in budgets' });
             await sendSms(from, `Monthly Budgets:\n${lines}${alsoSpent ? `\n\n${alsoSpent}` : ''}`);
@@ -278,7 +278,7 @@ exports.sms = onRequest(
               await sendSms(from, `${category} isn't counted as spending, so it can't have a budget. Use one of: ${SPENDING_CATEGORIES.join(', ')}.`);
             } else {
               await setBudget(from, category, limit);
-              await sendSms(from, `Budget set: ${category} limit is now $${limit.toFixed(2)}.`);
+              await sendSms(from, `Budget set: ${category} limit is now ${formatMoney(limit)}.`);
             }
           } else {
             await sendSms(from, `${oops()} That didn't look right. Try: BUDGET <category> <limit> (e.g., BUDGET Grocery 500)`);

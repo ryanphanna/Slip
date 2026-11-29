@@ -128,3 +128,25 @@ describe('Transfer and Income budgets (CIV-1189)', () => {
     expect(report).toEqual([{ category: 'Grocery', limit: 200, spent: 50, remaining: 150, percentage: 25 }]);
   });
 });
+
+describe('getCategoryBudgetStatus', () => {
+  const { getCategoryBudgetStatus, spentIn } = require('../lib/budget');
+
+  it('returns limit, spent and rounded remaining for a budgeted category', async () => {
+    await setBudget('+1', 'Grocery', 100);
+    seedReceipt('r1', { from: '+1', total: 23.333, category: 'Grocery' });
+    expect(await getCategoryBudgetStatus('+1', 'grocery')).toEqual({ category: 'Grocery', limit: 100, spent: 23.33, remaining: 76.67 });
+  });
+
+  it('returns null when the category has no budget or a zero limit', async () => {
+    expect(await getCategoryBudgetStatus('+1', 'Grocery')).toBeNull();
+    await setBudget('+1', 'Dining', 0);
+    expect(await getCategoryBudgetStatus('+1', 'Dining')).toBeNull();
+  });
+
+  it('spentIn matches category names regardless of case', () => {
+    expect(spentIn({ Grocery: 12.5 }, 'GROCERY')).toBe(12.5);
+    expect(spentIn({ Grocery: 12.5 }, 'Dining')).toBe(0);
+    expect(spentIn(undefined, 'Dining')).toBe(0);
+  });
+});
