@@ -118,14 +118,6 @@
       ]
     },
     {
-      "collectionGroup": "receipts",
-      "queryScope": "COLLECTION",
-      "fields": [
-        { "fieldPath": "isSubscription", "order": "ASCENDING" },
-        { "fieldPath": "createdAt", "order": "ASCENDING" }
-      ]
-    },
-    {
       "collectionGroup": "notifications",
       "queryScope": "COLLECTION",
       "fields": [
