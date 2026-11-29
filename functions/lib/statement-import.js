@@ -13,6 +13,8 @@ const { VALID_CATEGORIES } = require('./categories');
 const { statementWords, receiptWords, sharesStatementWord } = require('./store-match');
 const { round2 } = require('./money');
 const { isStatementEntry } = require('./statement-entry');
+const { classify: lineKind } = require('./statements');
+const { merchantKey } = require('./merchant-key');
 
 const sha = (value) => crypto.createHash('sha256').update(value).digest('hex');
 const close = (a, b) => Math.abs(a - b) < 0.005;
@@ -266,9 +268,27 @@ function cleanName(raw) {
   return /[a-z]/.test(s) ? s : s.toLowerCase().replace(/\b[a-z]/g, (c) => c.toUpperCase()).replace(/'S\b/g, "'s");
 }
 
+// Software, cloud and AI bills. The receipt reader files these under Other
+// with a subCategory naming the kind of service, so statement lines do the
+// same. Checked before the store rules, so "AMAZON WEB SERVICES" isn't
+// Shopping and "GOOGLE *CLOUD" isn't caught by a looser word.
+const SERVICES = [
+  [/anthropic|claude\.ai|openai|chatgpt|perplexity|midjourney|poke by interaction/, 'AI subscription'],
+  [/amazon web services|\baws\b|google \*?cloud|vercel|cloudflare|neon\.tech|\bturso\b|twilio|digitalocean|heroku|netlify|supabase|render\.com|fly\.io|firebase/, 'Cloud services'],
+  [/spaceship|namecheap|godaddy|porkbun|hover\.com/, 'Domains'],
+  [/google \*?(workspace|gsuite)|workspace[ _]|gsuite|github|\bnotion\b|figma|1password|dropbox|microsoft|msbill|linear\.app|jetbrains|\bcursor\b/, 'Software'],
+];
+
 // [category, subCategory] from a statement name.
 function guess(name) {
   const v = String(name || '').toLowerCase();
+  if (/youtube|google play/.test(v)) return ['Entertainment', 'Subscription'];
+  const service = SERVICES.find(([pattern]) => pattern.test(v));
+  if (service) return ['Other', service[1]];
+  // Apple's bills are mostly apps and iCloud (as on Apple receipts); its
+  // online store is hardware.
+  if (/apple\.com\/bill|itunes/.test(v)) return ['Entertainment', 'Apps'];
+  if (/apple\.com\/ca|apple store/.test(v)) return ['Shopping', 'Electronics'];
   if (/loblaw|metro|sobeys|freshco|no ?frills|costco|grocery|food basics|farm boy|whole foods|trader joe|longo|t&t|rcss|superstore|pc express|hellofresh/.test(v)) return ['Grocery', 'Supermarket'];
   if (/shoppers|sdm|rexall|pharma|drug/.test(v)) return ['Health', 'Pharmacy'];
   if (/tim hortons|starbucks|second cup|coffee|cafe|dunkin/.test(v)) return ['Takeout/Dining', 'Coffee Shop'];
@@ -288,12 +308,15 @@ function guess(name) {
   if (/lcbo|wine rack|beer store|saq/.test(v)) return ['Grocery', 'Alcohol'];
   if (/target|thebay|hudson|winners|marshalls/.test(v)) return ['Shopping', null];
   if (/new york times|nytimes|patreon|youtube|google play/.test(v)) return ['Entertainment', 'Subscription'];
-  if (/nfta|orca|grt|smovengo|lim ride|stm |metro bike|bixi|velib|communauto|clipper/.test(v)) return ['Transport', 'Transit'];
+  if (/nfta|orca|grt|smovengo|lim ride|stm |metro bike|bixi|velib|communauto|clipper|masabi|port authority|ventra|monorail/.test(v)) return ['Transport', 'Transit'];
+  if (/trailways|greyhound|megabus|flixbus|sncf|amtrak/.test(v)) return ['Transport', 'Travel'];
+  if (/classpass|rock oasis|climb|bouldering|yoga|volleyball|massage|physio|rehab|chiro|mindfulness/.test(v)) return ['Health', 'Fitness and care'];
+  if (/second city|eventbrite|^eb \*|conservatory|gallery|theatre|theater|cinema/.test(v)) return ['Entertainment', null];
   if (/nsf|overdraft/.test(v)) return ['Other', 'Bank fee'];
   return ['Other', null];
 }
 
-const RECURRING = /apple\.com\/bill|spotify|netflix|claude|openai|koodo|hydro|insurance|goodlife|membership fee|manulife|nslsc|ymca/i;
+const RECURRING = /apple\.com\/bill|spotify|netflix|claude|anthropic|openai|chatgpt|koodo|hydro|insurance|goodlife|membership fee|manulife|nslsc|ymca|youtube ?premium|google \*?(cloud|workspace|gsuite)|github|vercel|cloudflare|neon\.tech|turso|twilio|\bnotion\b|classpass|poke by interaction/i;
 const stripNumbers = (text) => String(text || '').replace(/\S*\d[\d-]{4,}\S*/g, '').replace(/\s+/g, ' ').trim();
 
 // Names for Transfer lines. `amount` is positive for money out.
@@ -305,6 +328,7 @@ function transferName(text, amount = 0) {
     return 'Balance transfer';
   }
   if (/PAYMENT RECEIVED|PAYMENT - THANK|PAYMENT THANK/.test(m)) return 'Card payment received';
+  if (/STUDENT LOAN|NSLSC/.test(m) && amount < 0) return 'Student loan received';
   if (/AMERICAN EXPRESS|AMEX/.test(m)) return 'Payment to Amex';
   if (/VISA SIMPLII|SIMPLII.*VISA/.test(m)) return 'Payment to Simplii Visa';
   if (/MBNA/.test(m)) return 'Payment to MBNA Mastercard';
@@ -321,9 +345,10 @@ function transferName(text, amount = 0) {
   return stripNumbers(text).slice(0, 80) || 'Transfer';
 }
 
-// A statement name that only ever matched receipts from one store, which it
-// doesn't name (Amex shows some McDonald's as just their street), takes that
-// store's name. `pairs` is [{ description, merchant }] from matched receipts.
+// A statement name that matched receipts from one store, which it doesn't
+// name (Amex shows some McDonald's as just their street), takes that store's
+// name: at least two receipts, and at least three in four from that store.
+// `pairs` is [{ description, merchant }] from matched receipts.
 const nameKey = (text) => cleanName(text).toLowerCase();
 function learnNames(pairs) {
   const seen = new Map();
@@ -335,10 +360,34 @@ function learnNames(pairs) {
   }
   const learned = new Map();
   for (const [key, names] of seen) {
-    const first = names[0].toUpperCase().split(/[^A-Z]/)[0];
-    if (names.length >= 2 && new Set(names).size === 1 && first && !key.toUpperCase().includes(first)) learned.set(key, names[0]);
+    const counts = new Map();
+    names.forEach((name) => counts.set(name, (counts.get(name) || 0) + 1));
+    const [top, count] = [...counts].sort((a, b) => b[1] - a[1])[0];
+    const first = top.toUpperCase().split(/[^A-Z]/)[0];
+    if (count >= 2 && count >= 0.75 * names.length && first && !key.toUpperCase().includes(first)) learned.set(key, top);
   }
   return learned;
+}
+
+// Amex names McDonald's in Toronto by street or corner only ("SPADINA AND
+// DUNDAS", "196 BLOOR ST", "20 EGLINTON (RELO)"). Every receipt matched to
+// such a line so far was McDonald's, so a name made only of Toronto street
+// words, with a corner, a street number, "St", "East" or "(Relo)", is
+// McDonald's. A single bare word ("Danforth") is left alone.
+const STREETS = new Set(('yonge bloor queen king spadina dundas bathurst college dufferin eglinton danforth church wellesley '
+  + 'temperance dupont ossington pape cosburn keele finch sheppard steeles lawrence clair front jarvis sherbourne parliament '
+  + 'carlton gerrard adelaide richmond wellington bay university davenport harbord kingston jane weston islington kipling '
+  + 'warden leslie bayview broadview coxwell woodbine charles portland').split(' '));
+const STREET_EXTRAS = new Set(['and', '&', 'st', 'st.', 'street', 'ave', 'avenue', 'east', 'west', 'north', 'south', 'e', 'w', '(relo)', 'relo']);
+function streetName(text) {
+  const words = cleanName(text).toLowerCase().split(/\s+/).filter(Boolean);
+  if (words.length < 2) return null;
+  let streets = 0;
+  for (const word of words) {
+    if (STREETS.has(word)) streets++;
+    else if (!STREET_EXTRAS.has(word) && !/^\d+$/.test(word)) return null;
+  }
+  return streets ? "McDonald's" : null;
 }
 
 // ---------------------------------------------------------------------------
@@ -379,7 +428,7 @@ function entryFor(t, bucket, { rule, learned, key }) {
     merchant = bucket === 'income' ? (stripNumbers(text).slice(0, 80) || 'Income') : transferName(t.description || text, amount);
     isSubscription = false;
   } else {
-    const known = learned.get(nameKey(text));
+    const known = learned.get(nameKey(text)) || streetName(text);
     merchant = known || cleanName(text);
     [category, subCategory] = guess(known || text);
     if (bucket === 'rent') {
@@ -451,8 +500,40 @@ function planEntries(transactions, { docs = [], matches = [], unclear = [], rule
   return { entries, skipped, invalid };
 }
 
+// The names learned from receipts already matched to a charge (see
+// learnNames), for an account's docs.
+function learnedFromDocs(docs) {
+  return learnNames(docs.filter((d) => d.statement && !isStatementEntry(d))
+    .map((d) => ({ description: d.statement.description, merchant: d.merchant })));
+}
+
+// A saved statement entry left in Other with no subCategory (the import's
+// fallback, never a choice the user made) read again with today's rules.
+// Returns the fields to update, or null when nothing would change. The name
+// changes only when it is still the one the import made.
+function recategorize(doc, { rules = [], learned = new Map() } = {}) {
+  if (!isStatementEntry(doc) || doc.category !== 'Other' || doc.subCategory || !doc.statement?.description) return null;
+  const { description, amount, account, date } = doc.statement;
+  const t = { account, date, description, merchant: null, amount: Number(amount) };
+  t.kind = lineKind(t, /chequing|savings/i.test(account || '') ? 'bank' : 'card');
+  const bucket = classify(t, rules);
+  const args = entryFor(t, bucket, { rule: findRule(t, rules), learned, key: null });
+  if (args.category === 'Other' && !args.subCategory) return null;
+  const changes = { category: args.category };
+  if (args.subCategory) changes.subCategory = args.subCategory;
+  if (doc.merchant === cleanName(description) && args.merchant !== doc.merchant) {
+    changes.merchant = args.merchant;
+    changes.merchantKey = merchantKey(args.merchant);
+  }
+  if (args.isSubscription && !doc.isSubscription) changes.isSubscription = true;
+  return changes;
+}
+
 module.exports = {
   REASONS,
+  streetName,
+  recategorize,
+  learnedFromDocs,
   label,
   ruleProblems,
   findRule,

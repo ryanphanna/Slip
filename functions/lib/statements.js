@@ -104,6 +104,9 @@ const KIND_RULES = [
   { kind: 'transfer', on: 'bank', match: /WEALTHSIMPLE|INTERNET TRANSFER|^TRANSFER (IN|OUT|TO|FROM)\b|^TFR|^BANK TRANSFER|^QUESTRADE|^TANGERINE|^EQ BANK|^EQUITABLE BANK|^RIGHT OF OFFSET|PERSONAL BT$/i },
   // Interest handed back on a card is a card-fee refund, not income.
   { kind: 'fee', on: 'card', sign: -1, match: /INTEREST (ADJUSTMENT|REVERSAL|CREDIT)/i },
+  // Cash back or rewards paid onto a card is money earned, like interest
+  // paid to you: income, not a refund of spending.
+  { kind: 'income', on: 'card', sign: -1, match: /CASH ?BACK (CREDIT|REWARD|REDEMPTION|BONUS|ISSUED)|^CASH ?BACK$|REWARDS? (CREDIT|REDEMPTION)|POINTS REDEMPTION/i },
   { kind: 'fee', match: /BALANCE TRANSFER FEE|CASH ADVANCE FEE|MEMBERSHIP FEE|INSTALLMENT FEE|OVERLIMIT FEE|ANNUAL FEE|LATE PAYMENT|SERVICE CHARGE|NSF (FEE|S\/C)|OVERDRAFT (FEE|PROTECTION CHARGE)|INTERAC CHARGE|^FEE\b/i },
   { kind: 'interest', match: /^INTEREST\b|INTEREST CHARGE|PURCHASE INTEREST/i },
   { kind: 'income', on: 'bank', sign: -1, match: /PAYROLL|PAY\/PAY|SALARY|CANADA LIFE|ASSURE HEALTH|MANULIFE|SUN LIFE|GREEN SHIELD|CANADA (GST|CCB|EI|FPT|PRO)|GST\/HST|CANADA REVENUE|^CRA\b|ONTARIO (TRILLIUM|ENERGY)|EMPLOYMENT INS|GOVERNMENT|GC \d|FEDERAL PMT|PROV\/FED|^CANADA$|^GSCI|^ADMIN BY CL|DIRECT DEPOSIT/i },
@@ -112,6 +115,9 @@ const KIND_RULES = [
   // Medallion-135Rose is the monthly rent; other Medallion lines are small
   // landlord charges and stay unknown.
   { kind: 'rent', on: 'bank', match: /^MEDALLION-|PAYQUAD|\bRENT\b/i },
+  // Student loan money paid into chequing is borrowed, not earned and not a
+  // refund: a transfer. Payments back to the loan stay bills (below).
+  { kind: 'transfer', on: 'bank', sign: -1, match: /NSLSC|STUDENT LOAN/i },
   { kind: 'bill', match: /HYDRO|INSURANCE|NSLSC|STUDENT LOAN|CRA REVENUE - TAX|ROGERS|\bBELL\b|KOODO|\bFIDO\b|TELUS|FREEDOM MOBILE|VIRGIN PLUS|PUBLIC MOBILE|ENBRIDGE|MANULIFE|INTERNET|TEKSAVVY|START\.CA/i },
   { kind: 'reload', match: /PRESTO (MOBL|AUTL|WEB|AUTOLOAD|ONLINE)|^PRESTO$|STARBUCKS 800-782|STARBUCKS.*(CARD|RELOAD)|TIM HORTONS.*(CARD|RELOAD|APP)|UBER CASH|GIFT ?CARD/i },
 ];

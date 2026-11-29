@@ -434,3 +434,93 @@ describe('store names and categories', () => {
     expect(guess(name)).toEqual(['Takeout/Dining', 'Restaurant']);
   });
 });
+
+describe('software, cloud and other bills (RYN-902)', () => {
+  const { guess } = require('../lib/statement-import');
+  test.each([
+    ['GOOGLE *CLOUD PRETEND', ['Other', 'Cloud services']],
+    ['AMAZON WEB SERVICES', ['Other', 'Cloud services']],
+    ['ANTHROPIC', ['Other', 'AI subscription']],
+    ['POKE BY INTERACTION PALO ALTO', ['Other', 'AI subscription']],
+    ['OPENAI *CHATGPT SUBSCR', ['Other', 'AI subscription']],
+    ['GITHUB, INC.', ['Other', 'Software']],
+    ['GOOGLE *WORKSPACE PRETEND', ['Other', 'Software']],
+    ['SPACESHIP.COM* PRETEND', ['Other', 'Domains']],
+    ['GOOGLE *YOUTUBEPREMIUM', ['Entertainment', 'Subscription']],
+    ['APPLE.COM/BILL', ['Entertainment', 'Apps']],
+    ['APPLE.COM/CA', ['Shopping', 'Electronics']],
+    ['APPLE ESPR BAR PRETEND', ['Takeout/Dining', 'Restaurant']],
+    ['PRETEND PROMOTION SHOP', ['Other', null]],
+    ['CLASSPASS* MONTHLY', ['Health', 'Fitness and care']],
+    ['MASABI- PORT AUTHORITY', ['Transport', 'Transit']],
+  ])('%s', (name, expected) => {
+    expect(guess(name)).toEqual(expected);
+  });
+});
+
+describe('McDonald\'s by street name (RYN-902)', () => {
+  const { streetName } = require('../lib/statement-import');
+  test.each([
+    ['SPADINA AND DUNDAS TORONTO', "McDonald's"],
+    ['YONGE & TEMPERANCE TORONTO', "McDonald's"],
+    ['196 BLOOR ST TORONTO', "McDonald's"],
+    ['20 EGLINTON (RELO) TORONTO', "McDonald's"],
+    ['BLOOR STREET EAST', "McDonald's"],
+    ['DANFORTH TORONTO', null],
+    ['BARNES AND NOBLE', null],
+    ['PRETEND DUFFERIN MALL', null],
+  ])('%s', (name, expected) => {
+    expect(streetName(name)).toBe(expected);
+  });
+
+  test('a street-named charge is saved as McDonald\'s', () => {
+    const t = tx({ description: 'QUEEN & SPADINA TORONTO', amount: 3.5 });
+    const { entries } = planEntries([t]);
+    expect(entries[0].args).toMatchObject({ merchant: "McDonald's", category: 'Takeout/Dining' });
+  });
+
+  test('a name learns its store when three in four receipts agree', () => {
+    const pair = (merchant) => ({ description: 'PRETEND CORNER', merchant });
+    expect(learnNames([pair('A Shop'), pair('A Shop'), pair('A Shop'), pair('B Shop')]).get('pretend corner')).toBe('A Shop');
+    expect(learnNames([pair('A Shop'), pair('A Shop'), pair('B Shop')]).get('pretend corner')).toBeUndefined();
+  });
+});
+
+describe('card cash back (RYN-902)', () => {
+  test('is saved as Income, not a refund in Other', () => {
+    const t = tx({ description: 'Cash Back Credit Issued', amount: -40, kind: 'income' });
+    t.bucket = classify(t);
+    const { entries } = planEntries([t]);
+    expect(t.bucket).toBe('income');
+    expect(entries[0].args).toMatchObject({ category: 'Income', isSubscription: false });
+  });
+});
+
+describe('recategorize (RYN-902)', () => {
+  const { recategorize } = require('../lib/statement-import');
+  const entry = (fields) => ({
+    importSource: { client: 'statement' }, category: 'Other', type: 'purchase',
+    statement: { account: 'Test Card', date: '2031-01-01', amount: 30, description: 'GOOGLE *CLOUD PRETEND' },
+    merchant: 'Google Cloud Pretend', ...fields,
+  });
+
+  test('a fallback Other entry takes the new category, and a street name its store', () => {
+    expect(recategorize(entry())).toEqual({ category: 'Other', subCategory: 'Cloud services', isSubscription: true });
+    const street = entry({ merchant: 'Spadina And Dundas', statement: { account: 'Test Card', date: '2031-01-01', amount: 1.13, description: 'SPADINA AND DUNDAS TORONTO' } });
+    expect(recategorize(street)).toMatchObject({ merchant: "McDonald's", merchantKey: "mcdonald's", category: 'Takeout/Dining' });
+  });
+
+  test('cash back becomes Income', () => {
+    const cash = entry({ type: 'refund', merchant: 'Cash Back Credit Issued', statement: { account: 'Test Card', date: '2031-01-01', amount: -40, description: 'Cash Back Credit Issued' } });
+    expect(recategorize(cash)).toMatchObject({ category: 'Income' });
+  });
+
+  test('leaves alone user choices, real receipts, renamed entries and lines still unknown', () => {
+    expect(recategorize(entry({ category: 'Home' }))).toBeNull();
+    expect(recategorize(entry({ subCategory: 'Picked' }))).toBeNull();
+    expect(recategorize(entry({ importSource: { client: 'sms' } }))).toBeNull();
+    expect(recategorize(entry({ statement: { account: 'Test Card', date: '2031-01-01', amount: 5, description: 'MYSTERY THING' } }))).toBeNull();
+    const renamed = recategorize(entry({ merchant: 'My Server', statement: { account: 'Test Card', date: '2031-01-01', amount: 1.13, description: 'SPADINA AND DUNDAS TORONTO' } }));
+    expect(renamed.merchant).toBeUndefined();
+  });
+});
