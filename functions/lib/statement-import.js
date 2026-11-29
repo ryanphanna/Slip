@@ -307,14 +307,14 @@ function cleanName(raw) {
 // [category, subCategory] from a statement name.
 function guess(name) {
   const v = String(name || '').toLowerCase();
-  if (/loblaw|metro|sobeys|freshco|no ?frills|costco|grocery|food basics|farm boy|whole foods|trader joe|longo|t&t|rcss|superstore/.test(v)) return ['Grocery', 'Supermarket'];
+  if (/loblaw|metro|sobeys|freshco|no ?frills|costco|grocery|food basics|farm boy|whole foods|trader joe|longo|t&t|rcss|superstore|pc express|hellofresh/.test(v)) return ['Grocery', 'Supermarket'];
   if (/shoppers|sdm|rexall|pharma|drug/.test(v)) return ['Health', 'Pharmacy'];
   if (/tim hortons|starbucks|second cup|coffee|cafe|dunkin/.test(v)) return ['Takeout/Dining', 'Coffee Shop'];
-  if (/restaurant|mcdonald|uber eats|doordash|skip|pizza|burger|subway|wendy|taco|popeyes|a&w|kfc|sushi|ramen|grill|bar\b|pub|chipotle|jack astor|\bbao\b|convento|panera|bistro|diner|eatery|taqueria|burrito|noodle|\bpho\b|shawarma|dumpling|bbq|wings/.test(v)) return ['Takeout/Dining', 'Restaurant'];
+  if (/restaurant|mcdonald|uber eats|doordash|skip|pizza|burger|subway|wendy|taco|popeyes|a&w|kfc|sushi|ramen|grill|bar\b|pub|chipotle|jack astor|\bbao\b|convento|panera|bistro|diner|eatery|taqueria|burrito|noodle|\bpho\b|shawarma|dumpling|bbq|wings|shake shack|krispy kreme|empanada|hambrgr|terroni|brewery|\bcava\b|\bpoke\b/.test(v)) return ['Takeout/Dining', 'Restaurant'];
   if (/ttc|transit|uber|lyft|parking|presto|go transit|bike share|via rail|metrolinx/.test(v)) return ['Transport', 'Transit'];
   if (/air canada|porter|westjet|hotel|airbnb|expedia|flair|united|amtrak|marriott/.test(v)) return ['Transport', 'Travel'];
-  if (/netflix|spotify|disney|cineplex|ticketmaster|steam/.test(v)) return ['Entertainment', null];
-  if (/amazon|amzn|walmart|wal-mart|uniqlo|ikea|winners|old ?navy|h&m|gap|simons|dollarama|canadian tire|best buy|sport ?chek|sporting life|decathlon/.test(v)) return ['Shopping', null];
+  if (/netflix|spotify|disney|cineplex|famous player|ticketmaster|steam|\bzoo|museum|wonderland/.test(v)) return ['Entertainment', null];
+  if (/amazon|amzn|walmart|wal-mart|uniqlo|ikea|winners|old ?navy|h&m|gap|simons|dollarama|canadian tire|best buy|sport ?chek|sporting life|decathlon|joe ?fresh|staples|indigo|macy/.test(v)) return ['Shopping', null];
   if (/hydro|enbridge/.test(v)) return ['Home', 'Utilities'];
   if (/koodo|rogers|bell|telus|fido|freedom mobile|oxio/.test(v)) return ['Home', 'Phone and internet'];
   if (/manulife|health insurance/.test(v)) return ['Health', 'Insurance'];
