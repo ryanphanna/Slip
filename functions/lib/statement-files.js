@@ -135,7 +135,7 @@ function readFile(file, { accounts = {}, labelPdfs = false } = {}) {
     entry.period = result.period;
     entry.reconciliation = result.reconciliation;
     if (labelPdfs && named) result.transactions.forEach((t) => { t.account = named; });
-    return { entry, transactions: result.transactions, kind: 'pdf' };
+    return { entry, transactions: result.transactions, statements: result.statements, kind: 'pdf' };
   }
   if (described.format === 'unreadable-pdf') entry.note = 'text uses a font encoding pdftotext cannot decode; not covered';
   else entry.note = 'format listed only, not parsed';
@@ -149,7 +149,7 @@ function readStatementFiles(files, options = {}) {
   const inventory = [];
   const sources = [];
   for (const file of files) {
-    const { entry, transactions, kind } = readFile(file, options);
+    const { entry, transactions, statements: parts, kind } = readFile(file, options);
     entry.file = path.basename(file).replace(/^\d+ - /, ''); // drop the account-digit prefix
     inventory.push(entry);
     if (!transactions) continue;
@@ -175,6 +175,20 @@ function readStatementFiles(files, options = {}) {
     }
     entry.sourceFile = `${entry.account} ${entry.month} ${kind}`;
     transactions.forEach((t) => { t.sourceFile = entry.sourceFile; });
+    // A file holding several statements (MBNA history) is one source per
+    // statement, each checked on its own: a failed one stays out, the others
+    // are kept.
+    if (parts && parts.length > 1) {
+      const kept = parts.filter((p) => p.reconciliation.ok && p.period);
+      entry.statements = parts.length;
+      entry.note = `${parts.length} statements in this file${kept.length < parts.length ? `, ${parts.length - kept.length} failed to reconcile (left out)` : ''}`;
+      kept.forEach((p, index) => {
+        const month = monthOf(p.period.to);
+        p.transactions.forEach((t) => { t.sourceFile = `${entry.account} ${month} ${kind}`; });
+        sources.push({ kind, account: entry.account, month, sha256: `${entry.sha256}#${index}`, transactions: p.transactions });
+      });
+      continue;
+    }
     if (kind === 'pdf' && !entry.reconciliation.ok) continue; // failed statements stay out
     sources.push({ kind, account: entry.account, month: entry.month, sha256: entry.sha256, transactions });
   }

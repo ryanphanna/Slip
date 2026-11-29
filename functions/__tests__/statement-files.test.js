@@ -47,3 +47,39 @@ describe('readStatementFiles', () => {
     expect(transactions.find((t) => t.account === 'MBNA Mastercard')).toMatchObject({ amount: 12, kind: 'purchase' });
   });
 });
+
+describe('MBNA history PDFs', () => {
+  // pdftotext is stood in for: the "PDF" is the made-up text below.
+  const statement = (from, to, previous, line, amount, balance) => `
+      Statement Period: ${from} to ${to}
+      Details of your transactions
+      Previous statement balance                                                  $${previous}
+                         PURCHASES
+      ${line}     PRETEND DINER                                            4444    $${amount}
+         Subtotal of Activity                                                     $${amount}
+      New Balance                                                                 $${balance}
+`;
+  const TEXT = `MBNA${statement('02/14/31', '03/13/31', '0.00', '02/20/31     02/21/31', '10.00', '10.00')}`
+    + statement('03/14/31', '04/13/31', '10.00', '03/20/31     03/21/31', '5.00', '15.00')
+    + statement('04/14/31', '05/13/31', '15.00', '04/20/31     04/21/31', '5.00', '99.00');
+
+  test('each statement is its own month; a failed one is left out and noted', () => {
+    jest.isolateModules(() => {
+      jest.doMock('child_process', () => ({ execFileSync: (cmd) => (cmd === 'pdftotext' ? TEXT : '') }));
+      const files = require('../lib/statement-files');
+      const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'slip-mbna-'));
+      try {
+        const file = path.join(dir, 'history.pdf');
+        fs.writeFileSync(file, 'pretend pdf');
+        const { inventory, uniqueSources, transactions } = files.readStatementFiles([file]);
+        expect(inventory[0]).toMatchObject({ format: 'mbna-pdf', statements: 3 });
+        expect(inventory[0].note).toMatch(/3 statements in this file, 1 failed/);
+        expect(uniqueSources.map((s) => s.month)).toEqual(['2031-03', '2031-04']);
+        expect(transactions.map((t) => [t.date, t.amount])).toEqual([['2031-02-20', 10], ['2031-03-20', 5]]);
+      } finally {
+        fs.rmSync(dir, { recursive: true, force: true });
+        jest.dontMock('child_process');
+      }
+    });
+  });
+});

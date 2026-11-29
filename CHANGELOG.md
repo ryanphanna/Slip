@@ -20,6 +20,7 @@ All notable changes to this project will be documented in this file.
 - **Explain this charge notes remember what they answered**: each note is saved with the flags it was about, so the note still makes sense after the flags change. Notes are still acted on later, not automatically. (RYN-868)
 
 ### Fixed
+- **MBNA history PDFs lost later months**: a PDF holding several MBNA statements read only the first; each statement in it is now read and checked on its own. (RYN-902)
 - **Vague web app errors**: opening or saving a receipt or item without an id, or retrying a failure with nothing stored to read, showed a generic server error instead of saying what was wrong. (RYN-878)
 - **Replayed and re-read receipts skipped the checks**: receipts saved by the replay and reparse scripts now get the same check marks as a texted receipt, judged by when it first arrived, and a blank re-read no longer wipes a good receipt. (RYN-880)
 - **Retry from the web app couldn't read receipts once deployed**: the retry never had access to the Gemini key, so every retry failed. (RYN-75)

@@ -449,7 +449,9 @@ function parseMbnaCsv(text, { account = MBNA_LABEL, sourceFile } = {}) {
 // "-$30.35"; positive = charge), under section headings such as PAYMENTS,
 // PURCHASES, BALANCE TRANSFERS AND ACCESS CHEQUES, INTEREST CHARGED, FEES
 // CHARGED. Checks: lines add to the Subtotal of Activity, and the previous
-// balance plus the lines gives the New Balance. One statement per file.
+// balance plus the lines gives the New Balance. A file saved from MBNA's
+// statement history can hold several statements one after another: each is
+// read and checked on its own and listed under `statements`.
 // ---------------------------------------------------------------------------
 const MBNA_LINE = /^(\d{2})\/(\d{2})\/(\d{2})\s+(\d{2})\/(\d{2})\/(\d{2})\s+(.+?)\s{2,}(?:\d+\.\d{2}%\s+)?(?:\d{3,}\s+)?(-?\$-?[\d,]+\.\d{2})$/;
 const MBNA_MONEY = '(-?\\$-?[\\d,]+\\.\\d{2})';
@@ -458,16 +460,56 @@ function isMbnaPdf(text) {
   return /MBNA/.test(text) && /Details of your transactions/.test(text);
 }
 
+const MBNA_PERIOD = /Statement Period:\s*(?:[A-Za-z]+:\s*)?(\d{2}\/\d{2}\/\d{2}) to (\d{2}\/\d{2}\/\d{2})/g;
+
 function mbnaPeriod(text) {
-  const match = text.match(/Statement Period:\s*(?:[A-Za-z]+:\s*)?(\d{2}\/\d{2}\/\d{2}) to (\d{2}\/\d{2}\/\d{2})/);
+  const match = [...String(text).matchAll(MBNA_PERIOD)][0];
   return match ? { from: slashDate(match[1]), to: slashDate(match[2]) } : null;
 }
 
+// The file split into statements: [{ period, details }], where `details`
+// runs from a statement's "Details of your transactions" to the next
+// statement's. A statement's period is the last one printed before its
+// details; details pages that repeat the same period stay one statement.
+function mbnaStatements(text) {
+  const periods = [...text.matchAll(MBNA_PERIOD)].map((m) => ({ at: m.index, from: slashDate(m[1]), to: slashDate(m[2]) }));
+  const starts = [...text.matchAll(/Details of your transactions/g)].map((m) => m.index);
+  const parts = [];
+  for (const start of starts) {
+    const before = periods.filter((p) => p.at < start).pop() || periods[0];
+    const period = before ? { from: before.from, to: before.to } : null;
+    const last = parts[parts.length - 1];
+    if (last && last.period && period && last.period.to === period.to) continue;
+    if (last) last.end = start;
+    parts.push({ period, start });
+  }
+  return parts.map((p) => ({ period: p.period, details: text.slice(p.start, p.end) }));
+}
+
 function parseMbnaPdf(text, { sourceFile, account = MBNA_LABEL } = {}) {
+  const fail = (problem) => ({ account, period: null, transactions: [], reconciliation: { ok: false, problems: [problem] } });
+  if (!mbnaPeriod(text)) return fail('no statement period found');
+  const parts = mbnaStatements(text);
+  if (parts.length === 0) return fail('no transaction details found');
+  if (parts.length === 1) return parseMbnaStatement(parts[0].details, parts[0].period, { sourceFile, account });
+  const statements = parts.map((p, i) => {
+    if (!p.period) return { account, period: null, transactions: [], reconciliation: { ok: false, problems: [`statement ${i + 1}: no statement period found`] } };
+    return parseMbnaStatement(p.details, p.period, { sourceFile, account });
+  });
+  const problems = statements.flatMap((s, i) => s.reconciliation.problems.map((problem) => `statement ${i + 1} (${s.period ? s.period.to : '?'}): ${problem}`));
+  const ends = statements.filter((s) => s.period).map((s) => s.period);
+  return {
+    account,
+    period: ends.length ? { from: ends.map((p) => p.from).sort()[0], to: ends.map((p) => p.to).sort().pop() } : null,
+    transactions: statements.flatMap((s) => s.transactions),
+    statements,
+    reconciliation: { ok: problems.length === 0, problems },
+  };
+}
+
+// One statement: `details` from "Details of your transactions" on.
+function parseMbnaStatement(details, period, { sourceFile, account }) {
   const problems = [];
-  const period = mbnaPeriod(text);
-  if (!period) return { account, period: null, transactions: [], reconciliation: { ok: false, problems: ['no statement period found'] } };
-  const details = text.slice(text.indexOf('Details of your transactions'));
   const money = (label) => {
     const m = details.match(new RegExp(`${label}\\s+${MBNA_MONEY}`));
     return m ? parseAmount(m[1]) : null;

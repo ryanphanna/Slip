@@ -369,6 +369,32 @@ describe('parseMbnaPdf', () => {
   test('a wrong new balance fails', () => {
     expect(parseMbnaPdf(MBNA_PDF.replace('$515.90', '$516.90')).reconciliation.ok).toBe(false);
   });
+
+  // A history file: the statement above, then the next month's.
+  const NEXT = `
+                                                                         Statement Period: 03/14/31 to 04/13/31
+                     Details of your transactions
+                     Previous statement balance                                                                                         $515.90
+                                             PURCHASES
+                     03/20/31     03/21/31   PRETEND DINER                                                              4444            $25.50
+                        Subtotal of Activity                                                                                           $25.50
+                     New Balance                                                                                                      $541.40
+`;
+
+  test('a file with several statements reads and checks each one', () => {
+    const result = parseMbnaPdf(MBNA_PDF + NEXT, { sourceFile: 'test' });
+    expect(result.reconciliation).toEqual({ ok: true, problems: [] });
+    expect(result.period).toEqual({ from: '2031-02-14', to: '2031-04-13' });
+    expect(result.statements.map((s) => [s.period.to, s.transactions.length])).toEqual([['2031-03-13', 4], ['2031-04-13', 1]]);
+    expect(result.transactions).toHaveLength(5);
+  });
+
+  test('one bad statement in a history file is named', () => {
+    const result = parseMbnaPdf(MBNA_PDF + NEXT.replace('$541.40', '$540.40'));
+    expect(result.reconciliation.ok).toBe(false);
+    expect(result.statements.map((s) => s.reconciliation.ok)).toEqual([true, false]);
+    expect(result.reconciliation.problems[0]).toMatch(/^statement 2 \(2031-04-13\): new balance/);
+  });
 });
 
 describe('parseSimpliiVisaPdf', () => {
