@@ -12,7 +12,9 @@
  *     are saved as statement entries
  *
  * File names carry account digits, so --accounts gives a JSON file (kept
- * outside the repo) of file-name prefix -> label, used for CSVs and PDFs.
+ * outside the repo) of file-name prefix or folder name -> label, used for
+ * CSVs and PDFs. A folder's own accounts.json is used when --accounts is
+ * left out.
  *
  * --since YYYY-MM-DD leaves out older lines (Slip's statement history starts
  * in 2023).
@@ -23,6 +25,7 @@
  */
 const crypto = require('crypto');
 const fs = require('fs');
+const path = require('path');
 const { initializeAdminApp } = require('../lib/admin');
 const { importReceipt } = require('../lib/import-receipt');
 const { loadStatementTombstones } = require('../lib/receipt-delete');
@@ -69,7 +72,9 @@ async function usedKeys(db, keys) {
 }
 
 async function main() {
-  const accounts = accountsFile ? JSON.parse(fs.readFileSync(accountsFile, 'utf8')) : {};
+  // With no --accounts, an accounts.json in a target folder is used.
+  const found = accountsFile || targets.map((t) => path.join(String(t).replace(/^~/, process.env.HOME), 'accounts.json')).find((f) => fs.existsSync(f));
+  const accounts = found ? JSON.parse(fs.readFileSync(found, 'utf8')) : {};
   const files = targets.flatMap((target) => listFiles(target));
   const read = readStatementFiles(files, { accounts, labelPdfs: true });
   const { inventory, dropped } = read;

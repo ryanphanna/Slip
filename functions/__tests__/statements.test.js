@@ -262,3 +262,139 @@ describe('dedupeStatements', () => {
     expect(transactions).toHaveLength(1);
   });
 });
+
+// ---------------------------------------------------------------------------
+// MBNA and Simplii Cash Back Visa. Made-up lines in the printed layouts.
+// ---------------------------------------------------------------------------
+const {
+  csvFormat, parseMbnaCsv, parseMbnaPdf, parseSimpliiVisaPdf,
+} = require('../lib/statements');
+
+const MBNA_CSV = [
+  'Posted Date,Payee,Address,Amount',
+  '03/02/2031,"PRETEND DINER"," ",-25.50',
+  '03/03/2031,"BALANCE TRANSFER TRANS"," ",-500.00',
+  '03/03/2031,"BALANCE TRANSFER FEE"," ",-20.00',
+  '03/04/2031,"INTEREST ADJUSTMENT"," ",4.10',
+  '03/05/2031,"PAYMENT"," ",100.00',
+].join('\n');
+
+const MBNA_PDF = `
+                    MBNA
+                                                                         Statement Period: 02/14/31 to 03/13/31
+                     Details of your transactions
+                     Trans           Posting                                                Promotional          Reference
+                     Date            Date             Description                                   AIR             Number          Amount ($)
+                     Previous statement balance                                                                                         $100.00
+                                             PAYMENTS
+                     02/20/31     02/21/31   PAYMENT                                                                    1111          -$100.00
+                                             Total                                                                                    -$100.00
+                                             BALANCE TRANSFERS AND ACCESS CHEQUES
+                     02/20/31     02/21/31   BALANCE TRANSFER TRANS                                  0.00%              2222           $500.00
+                                             Total                                                                                     $500.00
+                                                      INTEREST CHARGED
+                     02/20/31        02/20/31         INTEREST ADJUSTMENT                                               3333            -$4.10
+                                                      FEES CHARGED
+                     02/20/31        02/21/31         BALANCE TRANSFER FEE                           0.00%              2222            $20.00
+                        Subtotal of Activity                                                                                          $415.90
+                     New Balance                                                                                                      $515.90
+`;
+
+const VISA_PDF = `
+                              Simplii FinancialTM
+                              Cash Back Visa* Card
+                                                                                       February statement period
+                                                                                       January 4 to February 3, 2031
+                              Your account at a glance
+                              Previous balance                                                $20.00         Lost/Stolen           1 000 000-0000
+                                  Payments                                  $20.00
+                                  Other credits                              10.00
+                              Total credits                                                     -            $30.00
+                                  Purchases                                 60.00
+                                  Cash advances                               0.00
+                                  Interest                                    0.00                           Interest rates            Annual
+                                  Fees                                        0.00
+                              Total charges                                                     +            $60.00
+                              New balance                                                       =            $50.00
+         Transactions from January 4 to February 3, 2031
+         Your payments
+         Trans            Post
+         date             date             Description                                                     Amount($)
+         Jan 26           Jan 27           PAYMENT THANK YOU/PAIEMENT MERCI                                    20.00
+         Total payments                                                                                       $20.00
+         Your new charges and credits
+         Jan 02           Jan 05 Ý PRETEND CAFE #12/ TORONTO ON                     Restaurants                 15.00
+         Jan 17           Jan 19             PRETEND GROCER      TORONTO   ON         Retail and Grocery          45.00
+         Jan 25           Jan 26 Ý PRETEND KITS       Toronto ON                    Retail and Grocery         -10.00
+         Total for 0000 XXXX XXXX 0000                                                                         $50.00
+Information about your Simplii Financial Cash Back Visa Card account
+`;
+
+describe('csvFormat', () => {
+  test('tells MBNA from Amex by the header, and leaves others unread', () => {
+    expect(csvFormat(MBNA_CSV)).toBe('mbna-csv');
+    expect(csvFormat('﻿Date,Date Processed,Description,Amount,Merchant\n')).toBe('amex-csv');
+    expect(csvFormat('Date,Description,Amount\n')).toBe('unknown-csv');
+  });
+});
+
+describe('parseMbnaCsv', () => {
+  test('flips the sign (MBNA prints charges negative) and names kinds', () => {
+    const rows = parseMbnaCsv(MBNA_CSV, { sourceFile: 'test' });
+    expect(rows.map((t) => [t.date, t.amount, t.kind])).toEqual([
+      ['2031-03-02', 25.5, 'purchase'],
+      ['2031-03-03', 500, 'transfer'],
+      ['2031-03-03', 20, 'fee'],
+      ['2031-03-04', -4.1, 'fee'],
+      ['2031-03-05', -100, 'card-payment'],
+    ]);
+    expect(rows[0].account).toBe('MBNA Mastercard');
+  });
+});
+
+describe('parseMbnaPdf', () => {
+  test('reads each section and reconciles to the new balance', () => {
+    const result = parseMbnaPdf(MBNA_PDF, { sourceFile: 'test' });
+    expect(result.reconciliation).toEqual({ ok: true, problems: [] });
+    expect(result.period).toEqual({ from: '2031-02-14', to: '2031-03-13' });
+    expect(result.transactions.map((t) => [t.date, t.description, t.amount, t.kind])).toEqual([
+      ['2031-02-20', 'PAYMENT', -100, 'card-payment'],
+      ['2031-02-20', 'BALANCE TRANSFER TRANS', 500, 'transfer'],
+      ['2031-02-20', 'INTEREST ADJUSTMENT', -4.1, 'fee'],
+      ['2031-02-20', 'BALANCE TRANSFER FEE', 20, 'fee'],
+    ]);
+    expect(describeStatement(MBNA_PDF).format).toBe('mbna-pdf');
+  });
+
+  test('a wrong new balance fails', () => {
+    expect(parseMbnaPdf(MBNA_PDF.replace('$515.90', '$516.90')).reconciliation.ok).toBe(false);
+  });
+});
+
+describe('parseSimpliiVisaPdf', () => {
+  test('reads payments as money in, drops the spend category, and reconciles', () => {
+    const result = parseSimpliiVisaPdf(VISA_PDF, { sourceFile: 'test' });
+    expect(result.reconciliation).toEqual({ ok: true, problems: [] });
+    expect(result.period).toEqual({ from: '2031-01-04', to: '2031-02-03' });
+    expect(result.transactions.map((t) => [t.date, t.merchant, t.amount, t.kind])).toEqual([
+      ['2031-01-26', 'PAYMENT THANK YOU/PAIEMENT MERCI', -20, 'card-payment'],
+      ['2031-01-02', 'PRETEND CAFE #12/ TORONTO ON', 15, 'purchase'],
+      ['2031-01-17', 'PRETEND GROCER', 45, 'purchase'],
+      ['2031-01-25', 'PRETEND KITS', -10, 'refund'],
+    ]);
+    expect(result.transactions[2].location).toBe('TORONTO ON');
+    expect(describeStatement(VISA_PDF).format).toBe('simplii-visa-pdf');
+  });
+
+  test('a missing line fails', () => {
+    expect(parseSimpliiVisaPdf(VISA_PDF.replace(/^.*PRETEND GROCER.*$/m, '')).reconciliation.ok).toBe(false);
+  });
+});
+
+describe('balance transfers', () => {
+  test('into chequing is a transfer; on the card the transfer and its fee differ', () => {
+    expect(classify({ description: 'MBNA Canada Personal BT', amount: -500 }, 'bank')).toBe('transfer');
+    expect(classify({ description: 'BALANCE TRANSFER TRANS', amount: 500 }, 'card')).toBe('transfer');
+    expect(classify({ description: 'BALANCE TRANSFER FEE', amount: 20 }, 'card')).toBe('fee');
+  });
+});

@@ -59,6 +59,25 @@ function prefixLabel(file, accounts) {
   return prefix ? accounts[prefix] : null;
 }
 
+// The label for a file from its parent folder ("Simplii Chequing 8956/"),
+// or null: a key naming the folder exactly, a folder that is already one of
+// the labels, or a key that is a whole word of the folder name ("8956").
+// The label always comes from `accounts`, so it stays as saved in Slip.
+function folderLabel(file, accounts) {
+  const folder = path.basename(path.dirname(file));
+  const list = accounts || {};
+  if (list[folder]) return list[folder];
+  const lower = folder.toLowerCase();
+  const asLabel = Object.values(list).find((value) => String(value).toLowerCase() === lower);
+  if (asLabel) return asLabel;
+  const words = lower.split(/\s+/);
+  const key = Object.keys(list).find((k) => words.includes(k.toLowerCase()));
+  return key ? list[key] : null;
+}
+
+// File-name prefix first (as before), then the folder.
+const accountLabel = (file, accounts) => prefixLabel(file, accounts) || folderLabel(file, accounts);
+
 // Reads one file. `accounts` maps a file-name prefix to a label. CSVs name no
 // account, so they need one; with `labelPdfs`, a PDF's prefix label also
 // wins over the label read from its text.
@@ -72,16 +91,23 @@ function readFile(file, { accounts = {}, labelPdfs = false } = {}) {
     return { entry };
   }
   entry.sha256 = crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex');
-  const named = prefixLabel(file, accounts);
+  const named = accountLabel(file, accounts);
 
   if (ext === 'csv') {
-    entry.format = 'amex-csv';
-    entry.account = named;
+    const text = fs.readFileSync(file, 'utf8');
+    entry.format = statements.csvFormat(text);
+    if (entry.format === 'unknown-csv') {
+      entry.note = 'CSV header not recognised; not read';
+      return { entry };
+    }
+    // An Amex CSV doesn't say which card it is; an MBNA one has one card.
+    entry.account = named || (entry.format === 'mbna-csv' ? statements.MBNA_LABEL : null);
     if (!entry.account) {
       entry.note = 'no label for this file in --accounts; not read';
       return { entry };
     }
-    const transactions = statements.parseAmexCsv(fs.readFileSync(file, 'utf8'), { account: entry.account, sourceFile: null });
+    const parse = entry.format === 'mbna-csv' ? statements.parseMbnaCsv : statements.parseAmexCsv;
+    const transactions = parse(text, { account: entry.account, sourceFile: null });
     return { entry, transactions, kind: 'csv' };
   }
 
@@ -98,10 +124,14 @@ function readFile(file, { accounts = {}, labelPdfs = false } = {}) {
   entry.account = (labelPdfs && named) || described.label;
   entry.period = described.period || null;
   if (described.noActivity) entry.note = 'no activity in this period';
-  if (described.format === 'amex-pdf' || described.format === 'simplii-chequing-pdf') {
-    const result = described.format === 'amex-pdf'
-      ? statements.parseAmexPdf(text, { sourceFile: null })
-      : statements.parseSimpliiChequingPdf(text, { sourceFile: null });
+  const parsers = {
+    'amex-pdf': statements.parseAmexPdf,
+    'simplii-chequing-pdf': statements.parseSimpliiChequingPdf,
+    'simplii-visa-pdf': statements.parseSimpliiVisaPdf,
+    'mbna-pdf': statements.parseMbnaPdf,
+  };
+  if (parsers[described.format]) {
+    const result = parsers[described.format](text, { sourceFile: null });
     entry.period = result.period;
     entry.reconciliation = result.reconciliation;
     if (labelPdfs && named) result.transactions.forEach((t) => { t.account = named; });
@@ -128,8 +158,12 @@ function readStatementFiles(files, options = {}) {
     entry.parsed = true;
     entry.transactions = transactions.length;
     // A statement's month is the month it closes: the period end for a PDF,
-    // the "MM YYYY" in an Amex CSV's name (its rows start the month before).
-    const named = path.basename(file).match(/(\d{2}) (\d{4})\.csv$/i);
+    // the "MM YYYY" or "YYYY-MM" in a CSV's name (its rows start the month
+    // before).
+    const base = path.basename(file);
+    const oldName = base.match(/(\d{2}) (\d{4})\.csv$/i);
+    const newName = base.match(/(\d{4})-(\d{2})\.csv$/i);
+    const named = oldName || (newName && [newName[0], newName[2], newName[1]]);
     entry.month = entry.period ? monthOf(entry.period.to) : named ? `${named[2]}-${named[1]}` : monthOf(dates[dates.length - 1]);
     // A name whose year disagrees with its rows: keep its month, take the
     // year from the rows.
@@ -160,4 +194,4 @@ function readStatementFiles(files, options = {}) {
   return { inventory, uniqueSources, duplicateFiles, transactions, dropped };
 }
 
-module.exports = { listFiles, readFile, readStatementFiles, prefixLabel, monthsBetween, monthOf };
+module.exports = { listFiles, readFile, readStatementFiles, prefixLabel, folderLabel, accountLabel, monthsBetween, monthOf };

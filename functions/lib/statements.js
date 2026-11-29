@@ -91,15 +91,20 @@ function cleanDescription(text) {
 const KIND_RULES = [
   // Paying a card: the card's own payment line, and the payment as it
   // leaves chequing.
-  { kind: 'card-payment', on: 'card', match: /PAYMENT RECEIVED|PAYMENT THANK YOU|PAIEMENT MERCI/i },
+  { kind: 'card-payment', on: 'card', match: /PAYMENT RECEIVED|PAYMENT THANK YOU|PAIEMENT MERCI|^PAYMENT$/i },
   { kind: 'card-payment', on: 'bank', sign: 1, match: /^(EFT )?(AMERICAN EXPRESS|AMEX BANK OF CANADA)|^VISA, (CIBC|TD)|^VISA SIMPLII|^(EFT )?CIBC CARD PRODUCTS|MASTERCARD|^MBNA$|^CANADIAN TIRE BANK|^CDN TIRE$|^EFT PCF PAD|^PC FINANCIAL/i },
   // A card payment handed back: a correction or a reversed payment.
   { kind: 'card-payment', on: 'bank', sign: -1, match: /^BILL CORRECTION VISA|^EFT REVERSAL (AMERICAN EXPRESS|AMEX|CIBC CARD)/i },
   // Money moved between his own accounts, and card balance moved into or
   // out of an Amex installment plan (not a refund, not a purchase).
   { kind: 'transfer', on: 'card', match: /INSTALLMENT PLAN FOR|INSTALLMENT PROGRAM/i },
+  // A balance transfer moves card credit into chequing: a transfer, not a
+  // purchase. Its fee is a card fee (below).
+  { kind: 'transfer', on: 'card', match: /^BALANCE TRANSFER(?!.*FEE)/i },
   { kind: 'transfer', on: 'bank', match: /WEALTHSIMPLE|INTERNET TRANSFER|^TRANSFER (IN|OUT|TO|FROM)\b|^TFR|^BANK TRANSFER|^QUESTRADE|^TANGERINE|^EQ BANK|^EQUITABLE BANK|^RIGHT OF OFFSET|PERSONAL BT$/i },
-  { kind: 'fee', match: /MEMBERSHIP FEE|INSTALLMENT FEE|OVERLIMIT FEE|ANNUAL FEE|LATE PAYMENT|SERVICE CHARGE|NSF (FEE|S\/C)|OVERDRAFT (FEE|PROTECTION CHARGE)|INTERAC CHARGE|^FEE\b/i },
+  // Interest handed back on a card is a card-fee refund, not income.
+  { kind: 'fee', on: 'card', sign: -1, match: /INTEREST (ADJUSTMENT|REVERSAL|CREDIT)/i },
+  { kind: 'fee', match: /BALANCE TRANSFER FEE|CASH ADVANCE FEE|MEMBERSHIP FEE|INSTALLMENT FEE|OVERLIMIT FEE|ANNUAL FEE|LATE PAYMENT|SERVICE CHARGE|NSF (FEE|S\/C)|OVERDRAFT (FEE|PROTECTION CHARGE)|INTERAC CHARGE|^FEE\b/i },
   { kind: 'interest', match: /^INTEREST\b|INTEREST CHARGE|PURCHASE INTEREST/i },
   { kind: 'income', on: 'bank', sign: -1, match: /PAYROLL|PAY\/PAY|SALARY|CANADA LIFE|ASSURE HEALTH|MANULIFE|SUN LIFE|GREEN SHIELD|CANADA (GST|CCB|EI|FPT|PRO)|GST\/HST|CANADA REVENUE|^CRA\b|ONTARIO (TRILLIUM|ENERGY)|EMPLOYMENT INS|GOVERNMENT|GC \d|FEDERAL PMT|PROV\/FED|^CANADA$|^GSCI|^ADMIN BY CL|DIRECT DEPOSIT/i },
   { kind: 'cash', match: /\bATM\b|\bABM\b|CASH WITHDRAWAL|WITHDRAWAL - ABM|INTERAC CASH/i },
@@ -395,18 +400,206 @@ function parseSimpliiChequingPdf(text, { sourceFile, account = 'Simplii chequing
 }
 
 // ---------------------------------------------------------------------------
+// CSV formats, told apart by their header row so a file from one bank is
+// never read as another's.
+// ---------------------------------------------------------------------------
+function csvFormat(text) {
+  const header = String(text || '').replace(/^﻿/, '').split(/\r?\n/)[0].toLowerCase();
+  const cols = header.split(',').map((c) => c.replace(/"/g, '').trim());
+  if (cols.includes('posted date') && cols.includes('payee') && cols.includes('amount')) return 'mbna-csv';
+  if (cols.includes('date') && cols.includes('date processed') && cols.includes('description') && cols.includes('amount')) return 'amex-csv';
+  return 'unknown-csv';
+}
+
+// ---------------------------------------------------------------------------
+// MBNA CSV (downloaded from the website): Posted Date (MM/DD/YYYY), Payee,
+// Address, Amount. Charges are negative and credits positive, the reverse of
+// Slip's sign, so every amount is flipped.
+// ---------------------------------------------------------------------------
+const MBNA_LABEL = 'MBNA Mastercard';
+
+function slashDate(value) {
+  const match = String(value || '').trim().match(/^(\d{1,2})\/(\d{1,2})\/(\d{2}|\d{4})$/);
+  if (!match) return null;
+  const year = match[3].length === 2 ? `20${match[3]}` : match[3];
+  return `${year}-${pad(match[1])}-${pad(match[2])}`;
+}
+
+function parseMbnaCsv(text, { account = MBNA_LABEL, sourceFile } = {}) {
+  const rows = parseCsvText(text, { columns: true, skip_empty_lines: true, relax_column_count: true, bom: true, trim: true });
+  return rows.map((row) => {
+    const amount = parseAmount(row.Amount);
+    const tx = makeTransaction({
+      account,
+      date: slashDate(row['Posted Date']),
+      postedDate: slashDate(row['Posted Date']),
+      description: row.Payee,
+      location: String(row.Address || '').trim(),
+      amount: amount == null ? null : -amount,
+      sourceFile,
+    });
+    tx.kind = classify(tx, 'card');
+    return tx;
+  });
+}
+
+// ---------------------------------------------------------------------------
+// MBNA PDF statement. Rows: trans date, posting date (MM/DD/YY), description,
+// promotional rate and reference (both optional), amount ("$3,000.00",
+// "-$30.35"; positive = charge), under section headings such as PAYMENTS,
+// PURCHASES, BALANCE TRANSFERS AND ACCESS CHEQUES, INTEREST CHARGED, FEES
+// CHARGED. Checks: lines add to the Subtotal of Activity, and the previous
+// balance plus the lines gives the New Balance. One statement per file.
+// ---------------------------------------------------------------------------
+const MBNA_LINE = /^(\d{2})\/(\d{2})\/(\d{2})\s+(\d{2})\/(\d{2})\/(\d{2})\s+(.+?)\s{2,}(?:\d+\.\d{2}%\s+)?(?:\d{3,}\s+)?(-?\$-?[\d,]+\.\d{2})$/;
+const MBNA_MONEY = '(-?\\$-?[\\d,]+\\.\\d{2})';
+
+function isMbnaPdf(text) {
+  return /MBNA/.test(text) && /Details of your transactions/.test(text);
+}
+
+function mbnaPeriod(text) {
+  const match = text.match(/Statement Period:\s*(?:[A-Za-z]+:\s*)?(\d{2}\/\d{2}\/\d{2}) to (\d{2}\/\d{2}\/\d{2})/);
+  return match ? { from: slashDate(match[1]), to: slashDate(match[2]) } : null;
+}
+
+function parseMbnaPdf(text, { sourceFile, account = MBNA_LABEL } = {}) {
+  const problems = [];
+  const period = mbnaPeriod(text);
+  if (!period) return { account, period: null, transactions: [], reconciliation: { ok: false, problems: ['no statement period found'] } };
+  const details = text.slice(text.indexOf('Details of your transactions'));
+  const money = (label) => {
+    const m = details.match(new RegExp(`${label}\\s+${MBNA_MONEY}`));
+    return m ? parseAmount(m[1]) : null;
+  };
+  const previous = money('Previous statement balance');
+  const subtotal = money('Subtotal of Activity');
+  const newBalance = money('\\n\\s*New Balance');
+
+  const transactions = [];
+  let section = '';
+  for (const rawLine of details.split('\n')) {
+    const line = rawLine.trim();
+    if (!line) continue;
+    if (/^Subtotal of Activity/.test(line)) break;
+    const match = line.match(MBNA_LINE);
+    if (!match) {
+      if (/^[A-Z][A-Z ,&/-]+$/.test(line)) section = line;
+      else if (/^\d{2}\/\d{2}\/\d{2}\s/.test(line)) problems.push('unread transaction line');
+      continue;
+    }
+    const tx = makeTransaction({
+      account,
+      date: slashDate(`${match[1]}/${match[2]}/${match[3]}`),
+      postedDate: slashDate(`${match[4]}/${match[5]}/${match[6]}`),
+      description: match[7],
+      amount: parseAmount(match[8]),
+      sourceFile,
+    });
+    tx.kind = /PAYMENT/.test(section) ? 'card-payment' : classify(tx, 'card');
+    transactions.push(tx);
+  }
+  const lines = sum(transactions.map((t) => t.amount));
+  if (previous == null) problems.push('summary: no previous balance');
+  if (newBalance == null) problems.push('summary: no new balance');
+  if (subtotal != null && !close(lines, subtotal)) problems.push(`lines add to ${lines}, printed subtotal ${subtotal}`);
+  if (previous != null && newBalance != null && !close(cents(previous + lines), newBalance)) {
+    problems.push(`new balance: lines give ${cents(previous + lines)}, printed ${newBalance}`);
+  }
+  return { account, period, transactions, reconciliation: { ok: problems.length === 0, problems } };
+}
+
+// ---------------------------------------------------------------------------
+// Simplii Cash Back Visa PDF. Rows: trans date, post date, an optional
+// cash-back marker, description (with city and province), an optional spend
+// category column, amount. Payments print as positive amounts under "Your
+// payments" and are money in. Checks against "Your account at a glance".
+// ---------------------------------------------------------------------------
+const VISA_LINE = /^([A-Z][a-z]{2}) (\d{1,2})\s+([A-Z][a-z]{2}) (\d{1,2})\s+(?:[^\x00-\x7F]\s+)?(.+?)\s+(-?[\d,]+\.\d{2})$/;
+const VISA_CATEGORIES = /\s{2,}(Restaurants|Retail and Grocery|Professional and Financial Services|Transportation|Hotel, Entertainment and Recreation|Health and Education|Foreign Currency Transactions|Other Transactions|Personal and Household Expenses|Home and Office Improvement)$/;
+
+function visaPeriod(text) {
+  const match = text.match(/([A-Z][a-z]+ \d{1,2}(?:, \d{4})?) to ([A-Z][a-z]+ \d{1,2}, \d{4})/);
+  if (!match) return null;
+  const to = longDate(match[2]);
+  const from = longDate(/\d{4}/.test(match[1]) ? match[1] : `${match[1]}, ${to.slice(0, 4)}`);
+  if (!to || !from) return null;
+  return { from: from > to ? `${Number(from.slice(0, 4)) - 1}${from.slice(4)}` : from, to };
+}
+
+function isSimpliiVisaPdf(text) {
+  return /Cash Back Visa/i.test(text) && visaPeriod(text) != null;
+}
+
+function parseSimpliiVisaPdf(text, { sourceFile, account = 'Simplii Cash Back Visa' } = {}) {
+  const problems = [];
+  const period = visaPeriod(text);
+  if (!period) return { account, period: null, transactions: [], reconciliation: { ok: false, problems: ['no statement period found'] } };
+  const glance = (text.match(/Your account at a glance[\s\S]*?New balance[^\n]*/) || [])[0] || '';
+  const field = (label) => {
+    const m = glance.match(new RegExp(`^\\s*${label}\\s+[-+=]?\\s*\\$?([\\d,]+\\.\\d{2})`, 'mi'));
+    return m ? parseAmount(m[1]) : null;
+  };
+  const summary = {
+    previous: field('Previous balance'), payments: field('Payments'), otherCredits: field('Other credits'),
+    purchases: field('Purchases'), cashAdvances: field('Cash advances'), interest: field('Interest'), fees: field('Fees'),
+    newBalance: field('New balance'),
+  };
+
+  const transactions = [];
+  const at = text.search(/Transactions from [A-Z]/);
+  const body = at >= 0 ? text.slice(at) : '';
+  let section = null;
+  for (const rawLine of body.split('\n')) {
+    const line = rawLine.trim();
+    if (!line) continue;
+    if (/^Your payments/i.test(line)) { section = 'payments'; continue; }
+    if (/^Your (new charges|interest|fees)/i.test(line)) { section = 'charges'; continue; }
+    if (/^Information about your/i.test(line)) break;
+    if (!section || /^Total/i.test(line)) continue;
+    const match = line.match(VISA_LINE);
+    if (!match) {
+      if (/^[A-Z][a-z]{2} \d{1,2}\s+[A-Z][a-z]{2} \d{1,2}\s/.test(line)) problems.push(`unread line in ${section}`);
+      continue;
+    }
+    const printed = parseAmount(match[6]);
+    const tx = makeTransaction({
+      account,
+      date: dateInStatement(match[1], Number(match[2]), period.to),
+      postedDate: dateInStatement(match[3], Number(match[4]), period.to),
+      description: match[5].replace(VISA_CATEGORIES, '').trim(),
+      amount: section === 'payments' ? -printed : printed,
+      sourceFile,
+    });
+    tx.kind = section === 'payments' ? 'card-payment' : classify(tx, 'card');
+    transactions.push(tx);
+  }
+
+  ['previous', 'payments', 'purchases', 'newBalance'].filter((k) => summary[k] == null).forEach((k) => problems.push(`summary: no ${k}`));
+  const paid = -sum(transactions.filter((t) => t.kind === 'card-payment').map((t) => t.amount));
+  const charged = sum(transactions.filter((t) => t.kind !== 'card-payment').map((t) => t.amount));
+  const extra = sum([summary.cashAdvances || 0, summary.interest || 0, summary.fees || 0]);
+  if (summary.payments != null && !close(paid, summary.payments)) problems.push(`payments: lines add to ${paid}, printed ${summary.payments}`);
+  if (summary.purchases != null) {
+    const want = sum([summary.purchases, extra, -(summary.otherCredits || 0)]);
+    if (!close(charged, want)) problems.push(`charges: lines add to ${charged}, printed ${want}`);
+  }
+  if (summary.previous != null && summary.newBalance != null) {
+    const expected = sum([summary.previous, -paid, charged]);
+    if (!close(expected, summary.newBalance)) problems.push(`new balance: lines give ${expected}, printed ${summary.newBalance}`);
+  }
+  return { account, period, summary, transactions, reconciliation: { ok: problems.length === 0, problems } };
+}
+
+// ---------------------------------------------------------------------------
 // Formats only listed in the inventory (the statement period and a label).
 // ---------------------------------------------------------------------------
 function describeStatement(text) {
   if (isAmexPdf(text)) return { format: 'amex-pdf', label: amexLabel(text) };
   if (isSimpliiChequingPdf(text)) return { format: 'simplii-chequing-pdf', label: 'Simplii chequing' };
-  let match = text.match(/([A-Z][a-z]+ \d{1,2}(?:, \d{4})?) to ([A-Z][a-z]+ \d{1,2}, \d{4})/);
-  if (/Cash Back Visa/i.test(text) && match) {
-    const to = longDate(match[2]);
-    const from = longDate(/\d{4}/.test(match[1]) ? match[1] : `${match[1]}, ${to.slice(0, 4)}`);
-    return { format: 'simplii-visa-pdf', label: 'Simplii Cash Back Visa', period: { from: from > to ? `${Number(from.slice(0, 4)) - 1}${from.slice(4)}` : from, to } };
-  }
-  match = text.match(/From ([A-Z][a-z]+ \d{1,2}, \d{4}) to ([A-Z][a-z]+ \d{1,2}, \d{4})/);
+  if (isMbnaPdf(text)) return { format: 'mbna-pdf', label: MBNA_LABEL, period: mbnaPeriod(text) };
+  if (isSimpliiVisaPdf(text)) return { format: 'simplii-visa-pdf', label: 'Simplii Cash Back Visa', period: visaPeriod(text) };
+  let match = text.match(/From ([A-Z][a-z]+ \d{1,2}, \d{4}) to ([A-Z][a-z]+ \d{1,2}, \d{4})/);
   if (/Royal Bank of Canada/.test(text) && match) {
     return { format: 'rbc-chequing-pdf', label: 'RBC chequing', period: { from: longDate(match[1]), to: longDate(match[2]) }, noActivity: /No activity for this period/.test(text) };
   }
@@ -484,6 +677,11 @@ module.exports = {
   parseAmexCsv,
   parseAmexPdf,
   parseSimpliiChequingPdf,
+  parseSimpliiVisaPdf,
+  parseMbnaCsv,
+  parseMbnaPdf,
+  csvFormat,
+  MBNA_LABEL,
   describeStatement,
   isAmexPdf,
   isSimpliiChequingPdf,
