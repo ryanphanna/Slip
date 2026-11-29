@@ -10,6 +10,7 @@ const { sendSms } = require('../lib/twilio');
 const { sendMonthlyDigest } = require('../lib/digest');
 const { getMonthlyRecap } = require('../lib/web-api');
 const { shiftMonthKey, isMonthKey, getMonthlyStats, getSpendingStats } = require('../lib/query');
+const { round2 } = require('../lib/money');
 
 process.env.ALLOWED_PHONES = '+14165551234,+14165559999';
 const FROM = '+14165551234';
@@ -231,6 +232,35 @@ describe('Transfer and Income on the recap and text replies (CIV-1189)', () => {
     const year = await getSpendingStats(FROM, new Date(2026, 0, 1));
     expect(year.categories.Transfer).toBeUndefined();
     expect(year.categories.Income).toBeUndefined();
+  });
+});
+
+describe('getYearSummary (RYN-869)', () => {
+  const { getYearSummary } = require('../lib/web-api');
+
+  it("matches each month's recap and adds the year up the same way", async () => {
+    seedMixedMonth();
+    seed('t1', { date: '2026-09-20', total: 800, merchant: 'Amex payment', category: 'Transfer' });
+    seed('old', { date: '2025-12-31', total: 40, merchant: 'Metro', category: 'Grocery' });
+    const year = await getYearSummary({ ...AUTH, data: { year: 2026 } });
+    const september = await getMonthlyRecap({ ...AUTH, data: { month: '2026-09' } });
+    expect(year.months).toHaveLength(12);
+    expect(year.months[8]).toEqual({ total: september.total, count: september.count, byCurrency: september.byCurrency, month: 'September', monthKey: '2026-09' });
+    // Sept $82.44 + Aug $35 + Oct: 'g' $70 and the undated 'f' $99 (sent Oct 3).
+    expect(year).toMatchObject({ year: 2026, total: 286.44, count: 7, categories: { Grocery: 135.1, Household: 15, Health: 37.34, Other: 99 } });
+    expect(year.categories.Transfer).toBeUndefined();
+    expect(Object.keys(year.byCurrency).sort()).toEqual(['EUR', 'USD']);
+    expect(year.total).toBe(round2(year.months.reduce((sum, m) => sum + m.total, 0)));
+    expect(year.topMerchants[0]).toEqual({ name: 'No date', total: 99, count: 1 });
+    expect(year.topMerchants.map((m) => m.name)).not.toContain('Target');
+    expect(year.years).toEqual([2026, 2025]);
+    expect(JSON.stringify(year)).not.toContain('Someone else');
+  });
+
+  it('rejects a year that is not a year and requires sign-in', async () => {
+    await expect(getYearSummary({ ...AUTH, data: { year: 'soon' } })).rejects.toMatchObject({ code: 'invalid-argument' });
+    await expect(getYearSummary({ ...AUTH, data: {} })).rejects.toMatchObject({ code: 'invalid-argument' });
+    await expect(getYearSummary({ auth: null, data: { year: 2026 } })).rejects.toMatchObject({ code: 'unauthenticated' });
   });
 });
 

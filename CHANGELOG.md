@@ -12,6 +12,7 @@ All notable changes to this project will be documented in this file.
 - **See the card charge on a receipt**: the receipt panel shows the card or bank line a statement import matched to it, with the account, date, amount and the statement's description. (RYN-868)
 - **Charges with no receipt**: the Receipts filter has "From statements, no receipt", listing every card and bank charge saved from a statement without a receipt (transfers and income left out), so purchases that were never photographed are easy to spot. (RYN-868)
 - **Budgets on the monthly recap**: each budgeted category shows what's left or how far over, and budgets can be set or changed from the recap page, the same as the BUDGET text. (RYN-866)
+- **Spending page**: a year at a glance, with the total, a bar for each month, every category and the top stores, using the same numbers as the monthly recaps. Pick any year with receipts. (RYN-869)
 - **Statement import reads MBNA and Simplii Cash Back Visa**: MBNA Mastercard CSVs and PDFs and Simplii Visa PDFs now import, each account is named from its folder, a balance transfer into chequing counts as a transfer in rather than a card payment, and more restaurants and stores get the right category and name.
 
 ### Changed

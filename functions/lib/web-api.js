@@ -5,7 +5,7 @@ const { getSettings, updateSettings } = require('./settings');
 const { requireAuth, loadOwnedDoc } = require('./web-auth');
 const { downloadImage } = require('./image-store');
 const importTokens = require('./import-tokens');
-const { monthStatsFromDocs, loadAllReceipts, isMonthKey, shiftMonthKey, topMerchants } = require('./query');
+const { monthStatsFromDocs, loadAllReceipts, isMonthKey, shiftMonthKey, topMerchants, yearStatsFromDocs, spendingYears } = require('./query');
 const { pointsFromDocs } = require('./loyalty');
 const { removeReceipt } = require('./receipt-delete');
 const { invalidArgument } = require('./errors');
@@ -201,6 +201,16 @@ async function getMonthlyRecap(request) {
   };
 }
 
+// One year of spending for the web Spending page (RYN-869), with the years
+// that have any spending for the year picker.
+async function getYearSummary(request) {
+  const { phone } = requireAuth(request);
+  const year = Number(request.data?.year);
+  if (!Number.isInteger(year) || year < 2000 || year > 2100) throw invalidArgument('Year must look like 2026');
+  const all = (await loadAllReceipts(phone)).map((doc) => doc.data());
+  return { ...yearStatsFromDocs(all, year), years: spendingYears(all) };
+}
+
 // Sets or changes one of the caller's category budgets, the same as the
 // BUDGET text (RYN-866). 0 removes it.
 async function setCategoryBudget(request) {
@@ -330,6 +340,7 @@ module.exports = {
   listNotifications,
   getMonthlyRecap,
   setCategoryBudget,
+  getYearSummary,
   getPoints,
   getProcessingFailureImageUrls,
   listItems,

@@ -145,7 +145,7 @@ const TOP_MERCHANT_LIMIT = 5;
 
 // Where the most CAD went: same `total` field, CAD-only and spending-only
 // rules as the recap total, so the list is always a subset of the headline number.
-function topMerchants(docs) {
+function topMerchants(docs, limit = TOP_MERCHANT_LIMIT) {
   const byKey = new Map();
   for (const doc of docs) {
     if (doc.total == null || !isSpending(doc) || currencyOf(doc) !== DEFAULT_CURRENCY) continue;
@@ -162,7 +162,42 @@ function topMerchants(docs) {
     .map((entry) => ({ ...entry, total: round2(entry.total) }))
     .filter((entry) => entry.total > 0)
     .sort((a, b) => b.total - a.total || a.name.localeCompare(b.name))
-    .slice(0, TOP_MERCHANT_LIMIT);
+    .slice(0, limit);
+}
+
+const YEAR_TOP_MERCHANT_LIMIT = 10;
+
+// One year's spending (RYN-869): twelve monthStatsFromDocs months, so each
+// bar matches that month's recap, and the year's totals, categories and top
+// stores from the same receipts. CAD only; other currencies under byCurrency.
+function yearStatsFromDocs(docs, year) {
+  const months = [];
+  const yearDocs = [];
+  for (let month = 1; month <= 12; month += 1) {
+    const { docs: monthDocs, categories: _categories, ...stats } = monthStatsFromDocs(docs, `${year}-${String(month).padStart(2, '0')}`);
+    months.push(stats);
+    yearDocs.push(...monthDocs);
+  }
+  const { total, categories, byCurrency } = aggregateSpendingByCategory(yearDocs);
+  return {
+    year,
+    total,
+    count: countPrimary(yearDocs),
+    categories,
+    ...(byCurrency ? { byCurrency } : {}),
+    months,
+    topMerchants: topMerchants(yearDocs, YEAR_TOP_MERCHANT_LIMIT),
+  };
+}
+
+// Every year with spending on it by counted date, newest first.
+function spendingYears(docs) {
+  const years = new Set();
+  for (const doc of docs) {
+    const day = isSpending(doc) ? countedDate(doc) : null;
+    if (day) years.add(Number(day.slice(0, 4)));
+  }
+  return [...years].sort((a, b) => b - a);
 }
 
 async function loadAllReceipts(from) {
@@ -231,4 +266,4 @@ function subscriptionsFromDocs(docs, now = new Date()) {
   };
 }
 
-module.exports = { topMerchants, getMonthlyStats, getLastMonthStats, monthStatsFromDocs, loadAllReceipts, currentMonthDocs, countedDate, dateKey, isMonthKey, shiftMonthKey, monthName, getSpendingStats, getLastReceipt, findLatestReceiptForSender, aggregateSpendingByCategory, subscriptionsFromDocs };
+module.exports = { topMerchants, yearStatsFromDocs, spendingYears, getMonthlyStats, getLastMonthStats, monthStatsFromDocs, loadAllReceipts, currentMonthDocs, countedDate, dateKey, isMonthKey, shiftMonthKey, monthName, getSpendingStats, getLastReceipt, findLatestReceiptForSender, aggregateSpendingByCategory, subscriptionsFromDocs };
