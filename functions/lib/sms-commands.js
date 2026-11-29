@@ -3,8 +3,8 @@
 // not a command returns null and is read as a receipt.
 const logger = require('firebase-functions/logger');
 const { getMonthlyStats, getSpendingStats, getLastReceipt } = require('./query');
-const { setBudget, getBudgetReport, getBudgetStatus } = require('./budget');
-const { resolveCategory, isSpendingCategory, SPENDING_CATEGORIES } = require('./categories');
+const { setBudget, getBudgetReport, getBudgetStatus, checkBudgetInput } = require('./budget');
+const { SPENDING_CATEGORIES } = require('./categories');
 const { formatMoney, alsoSpentLine, currencyOf } = require('./money');
 const config = require('./config');
 
@@ -87,15 +87,17 @@ async function setBudgetReply(from, text) {
 
   if (parts.length >= 3 && !isNaN(limit) && limit >= 0) {
     const typedCategory = parts.slice(1, -1).join(' ');
-    const category = resolveCategory(typedCategory);
-    if (!category) {
+    const checked = checkBudgetInput(typedCategory, limit);
+    if (checked.error === 'unknown-category') {
       return `${oops()} I don't know the category "${typedCategory}". Use one of: ${SPENDING_CATEGORIES.join(', ')}.`;
     }
-    if (!isSpendingCategory(category)) {
-      return `${category} isn't counted as spending, so it can't have a budget. Use one of: ${SPENDING_CATEGORIES.join(', ')}.`;
+    if (checked.error === 'not-spending') {
+      return `${checked.category} isn't counted as spending, so it can't have a budget. Use one of: ${SPENDING_CATEGORIES.join(', ')}.`;
     }
-    await setBudget(from, category, limit);
-    return `Budget set: ${category} limit is now ${formatMoney(limit)}.`;
+    if (!checked.error) {
+      await setBudget(from, checked.category, checked.limit);
+      return `Budget set: ${checked.category} limit is now ${formatMoney(checked.limit)}.`;
+    }
   }
   return `${oops()} That didn't look right. Try: BUDGET <category> <limit> (e.g., BUDGET Grocery 500)`;
 }

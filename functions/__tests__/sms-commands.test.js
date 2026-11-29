@@ -8,6 +8,8 @@ jest.mock('../lib/budget', () => ({
   setBudget: jest.fn(),
   getBudgetReport: jest.fn(),
   getBudgetStatus: jest.fn(),
+  // The real input check, shared with the web app's budget setting.
+  checkBudgetInput: jest.requireActual('../lib/budget').checkBudgetInput,
 }));
 
 const logger = require('firebase-functions/logger');

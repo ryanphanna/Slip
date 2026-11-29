@@ -144,6 +144,25 @@ describe('getCategoryBudgetStatus', () => {
     expect(await getCategoryBudgetStatus('+1', 'Dining')).toBeNull();
   });
 
+  it('checkBudgetInput resolves the category and checks the limit', () => {
+    const { checkBudgetInput } = require('../lib/budget');
+    expect(checkBudgetInput('groceries', '250.5')).toEqual({ category: 'Grocery', limit: 250.5 });
+    expect(checkBudgetInput('Dining', 0)).toEqual({ category: 'Takeout/Dining', limit: 0 });
+    expect(checkBudgetInput('Snacks', 10)).toEqual({ error: 'unknown-category' });
+    expect(checkBudgetInput('income', 10)).toEqual({ error: 'not-spending', category: 'Income' });
+    expect(checkBudgetInput('Grocery', -1).error).toBe('bad-limit');
+    expect(checkBudgetInput('Grocery', '').error).toBe('bad-limit');
+    expect(checkBudgetInput('Grocery', null).error).toBe('bad-limit');
+  });
+
+  it('budgetRows lists budgets first, then unbudgeted spending', () => {
+    const { budgetRows } = require('../lib/budget');
+    expect(budgetRows([{ category: 'Grocery', limit: 100 }], { grocery: 120, Health: 5 })).toEqual([
+      { category: 'Grocery', limit: 100, spent: 120, remaining: -20, percentage: 120 },
+      { category: 'Health', limit: 0, spent: 5, remaining: -5, percentage: 0 },
+    ]);
+  });
+
   it('spentIn matches category names regardless of case', () => {
     expect(spentIn({ Grocery: 12.5 }, 'GROCERY')).toBe(12.5);
     expect(spentIn({ Grocery: 12.5 }, 'Dining')).toBe(0);

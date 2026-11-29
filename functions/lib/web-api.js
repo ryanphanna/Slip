@@ -12,7 +12,8 @@ const { invalidArgument } = require('./errors');
 const { merchantKey } = require('./merchant-key');
 const { isStatementEntry } = require('./statement-entry');
 const { explanationNote } = require('./explanations');
-const { isSpending } = require('./categories');
+const { getAllBudgets, budgetRows, checkBudgetInput, setBudget } = require('./budget');
+const { isSpending, SPENDING_CATEGORIES } = require('./categories');
 
 const EXPLANATION_MAX_LENGTH = 300;
 // Most receipts one CSV export returns (RYN-864); the web app says when it was cut short.
@@ -180,7 +181,7 @@ async function getMonthlyRecap(request) {
   if (!isMonthKey(monthKey)) {
     throw invalidArgument('Month must look like 2026-09');
   }
-  const snapshots = await loadAllReceipts(phone);
+  const [snapshots, budgets] = await Promise.all([loadAllReceipts(phone), getAllBudgets(phone)]);
   const all = snapshots.map((doc) => ({ id: doc.id, ...doc.data() }));
   const { docs, ...current } = monthStatsFromDocs(all, monthKey);
   const { docs: _previousDocs, ...previous } = monthStatsFromDocs(all, shiftMonthKey(monthKey, -1));
@@ -193,8 +194,22 @@ async function getMonthlyRecap(request) {
     year: Number(monthKey.slice(0, 4)),
     previous: { ...previous, year: Number(previous.monthKey.slice(0, 4)) },
     topMerchants: topMerchants(docs),
+    // Today's limits against this month's CAD spend (RYN-866). Budgets keep
+    // no history, so a past month is measured against the current limit.
+    budgets: budgetRows(budgets, current.categories).filter((row) => row.limit > 0),
     receipts,
   };
+}
+
+// Sets or changes one of the caller's category budgets, the same as the
+// BUDGET text (RYN-866). 0 removes it.
+async function setCategoryBudget(request) {
+  const { phone } = requireAuth(request);
+  const checked = checkBudgetInput(request.data?.category, request.data?.limit);
+  if (checked.error === 'unknown-category') throw invalidArgument(`Category must be one of: ${SPENDING_CATEGORIES.join(', ')}`);
+  if (checked.error === 'not-spending') throw invalidArgument(`${checked.category} isn't counted as spending, so it can't have a budget`);
+  if (checked.error) throw invalidArgument('Budget must be an amount of 0 or more');
+  return setBudget(phone, checked.category, checked.limit);
 }
 
 // Every receipt with a check mark, for the Flagged filter (CIV-1194). All of
@@ -314,6 +329,7 @@ module.exports = {
   listProcessingFailures,
   listNotifications,
   getMonthlyRecap,
+  setCategoryBudget,
   getPoints,
   getProcessingFailureImageUrls,
   listItems,

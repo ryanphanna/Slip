@@ -1,17 +1,22 @@
 import { useEffect, useState } from 'react';
 import AlsoSpent from '../components/AlsoSpent.jsx';
+import BudgetList from '../components/BudgetList.jsx';
 import CategoryBar from '../components/CategoryBar.jsx';
 import ReceiptRow from '../components/ReceiptRow.jsx';
 import { call } from '../firebase.js';
-import { comparisonLabel, countLabel, formatMoney } from '../format.js';
+import { budgetLabel, comparisonLabel, countLabel, formatMoney } from '../format.js';
 
+// The change from last month, plus the budget line when the category has one (RYN-866).
 function categoryNotes(recap) {
   const previousMonth = recap.previous.month;
   const before = recap.previous.categories || {};
-  return Object.fromEntries(Object.entries(recap.categories || {}).map(([name, amount]) => [
-    name,
-    before[name] > 0 ? comparisonLabel(amount, before[name], previousMonth) : `Nothing in ${previousMonth}`,
-  ]));
+  const budgets = Object.fromEntries((recap.budgets || []).map((row) => [row.category.toLowerCase(), row]));
+  return Object.fromEntries(Object.entries(recap.categories || {}).map(([name, amount]) => {
+    const change = before[name] > 0 ? comparisonLabel(amount, before[name], previousMonth) : `Nothing in ${previousMonth}`;
+    const budget = budgets[name.toLowerCase()];
+    if (!budget) return [name, change];
+    return [name, <>{change}<span className={budget.remaining < 0 ? 'budget-line budget-over' : 'budget-line'}>{budgetLabel(budget)} of {formatMoney(budget.limit)} budget</span></>];
+  }));
 }
 
 // Categories spent on last month but not at all this month, so every change is listed.
@@ -33,6 +38,7 @@ function totalComparison(recap) {
 export default function RecapView({ month, version, onBack, onSelect }) {
   const [recap, setRecap] = useState(null);
   const [error, setError] = useState('');
+  const [budgetVersion, setBudgetVersion] = useState(0);
 
   useEffect(() => {
     let current = true;
@@ -41,7 +47,7 @@ export default function RecapView({ month, version, onBack, onSelect }) {
       .then((result) => { if (current) setRecap(result); })
       .catch((err) => { if (current) setError(err.message || 'Could not load this recap.'); });
     return () => { current = false; };
-  }, [month, version]);
+  }, [month, version, budgetVersion]);
 
   const back = <button className="toolbar-link recap-back" onClick={onBack}>Back to notifications</button>;
   if (error) return <section className="page-column card-stack">{back}<p className="error">{error}</p></section>;
@@ -71,6 +77,8 @@ export default function RecapView({ month, version, onBack, onSelect }) {
         </li>)}
       </ol>
     </article>}
+
+    <BudgetList budgets={recap.budgets} onSaved={() => setBudgetVersion((n) => n + 1)} />
 
     <article className="card section-card">
       <h3>Receipts</h3>

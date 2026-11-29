@@ -1,6 +1,13 @@
 // Every category the server accepts. Mirrors VALID_CATEGORIES in
 // functions/lib/categories.js; Transfer and Income are never counted as spending.
 export const CATEGORIES = ['Takeout/Dining', 'Grocery', 'Transport', 'Shopping', 'Entertainment', 'Health', 'Home', 'Other', 'Transfer', 'Income'];
+// The categories that count as spending and can have a budget.
+export const SPENDING_CATEGORIES = CATEGORIES.filter((name) => name !== 'Transfer' && name !== 'Income');
+
+// "$12.50 left" or "$5.10 over" for a budget row from the recap.
+export function budgetLabel(row) {
+  return row.remaining < 0 ? `${formatMoney(-row.remaining)} over` : `${formatMoney(row.remaining)} left`;
+}
 
 // Empty field -> null (not 0); unparseable text is sent as-is so the server rejects it.
 export function amountOrNull(value) {

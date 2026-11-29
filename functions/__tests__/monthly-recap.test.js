@@ -233,3 +233,48 @@ describe('Transfer and Income on the recap and text replies (CIV-1189)', () => {
     expect(year.categories.Income).toBeUndefined();
   });
 });
+
+describe('budgets on the recap (RYN-866)', () => {
+  const { setCategoryBudget } = require('../lib/web-api');
+  const { getBudgetReport } = require('../lib/budget');
+
+  it("shows each budget against that month's CAD spend, leaving out categories with none", async () => {
+    seedMixedMonth();
+    await setCategoryBudget({ ...AUTH, data: { category: 'groceries', limit: 50 } });
+    await setCategoryBudget({ ...AUTH, data: { category: 'Health', limit: '100' } });
+    await setCategoryBudget({ ...AUTH, data: { category: 'Entertainment', limit: 0 } });
+    const recap = await getMonthlyRecap({ ...AUTH, data: { month: '2026-09' } });
+    expect(recap.budgets).toEqual(expect.arrayContaining([
+      { category: 'Grocery', limit: 50, spent: 55.1, remaining: -5.1, percentage: 110 },
+      { category: 'Health', limit: 100, spent: 12.34, remaining: 87.66, percentage: 12 },
+    ]));
+    expect(recap.budgets).toHaveLength(2);
+    const august = await getMonthlyRecap({ ...AUTH, data: { month: '2026-08' } });
+    expect(august.budgets.find((row) => row.category === 'Grocery')).toMatchObject({ spent: 10, remaining: 40 });
+  });
+
+  it('sets the same budget the BUDGET text reads, on the caller only', async () => {
+    await setCategoryBudget({ ...OTHER_AUTH, data: { category: 'Grocery', limit: 999 } });
+    await expect(setCategoryBudget({ ...AUTH, data: { category: 'Grocery', limit: 300 } }))
+      .resolves.toEqual({ category: 'Grocery', limit: 300 });
+    expect(await getBudgetReport(FROM)).toEqual([expect.objectContaining({ category: 'Grocery', limit: 300 })]);
+    expect(await getBudgetReport(OTHER)).toEqual([expect.objectContaining({ category: 'Grocery', limit: 999 })]);
+    const other = await getMonthlyRecap({ ...OTHER_AUTH, data: { month: '2026-09' } });
+    expect(other.budgets).toEqual([expect.objectContaining({ limit: 999 })]);
+  });
+
+  it.each([
+    [{ category: 'Snacks', limit: 10 }, 'Category must be one of'],
+    [{ category: 'Transfer', limit: 10 }, "Transfer isn't counted as spending"],
+    [{ category: 'Grocery', limit: -1 }, 'Budget must be an amount'],
+    [{ category: 'Grocery', limit: 'lots' }, 'Budget must be an amount'],
+    [{ category: 'Grocery' }, 'Budget must be an amount'],
+  ])('rejects %j', async (data, message) => {
+    await expect(setCategoryBudget({ ...AUTH, data })).rejects.toMatchObject({ code: 'invalid-argument', message: expect.stringContaining(message) });
+    expect(fake.store.budgets?.size || 0).toBe(0);
+  });
+
+  it('requires sign-in', async () => {
+    await expect(setCategoryBudget({ auth: null, data: { category: 'Grocery', limit: 10 } })).rejects.toMatchObject({ code: 'unauthenticated' });
+  });
+});

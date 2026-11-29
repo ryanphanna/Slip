@@ -4,7 +4,7 @@
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 import { test } from 'node:test';
-import { CATEGORIES, CHECK_FIELDS, isFlagged, statementCharge } from './format.js';
+import { CATEGORIES, CHECK_FIELDS, SPENDING_CATEGORIES, budgetLabel, isFlagged, statementCharge } from './format.js';
 
 const require = createRequire(import.meta.url);
 const server = {
@@ -14,6 +14,16 @@ const server = {
 
 test('CATEGORIES matches the server category list', () => {
   assert.deepEqual(CATEGORIES, server.VALID_CATEGORIES);
+});
+
+test('SPENDING_CATEGORIES matches the server spending categories', () => {
+  assert.deepEqual(SPENDING_CATEGORIES, server.SPENDING_CATEGORIES);
+});
+
+test('budgetLabel says what is left or how far over', () => {
+  assert.equal(budgetLabel({ remaining: 12.5 }), '$12.50 left');
+  assert.equal(budgetLabel({ remaining: 0 }), '$0.00 left');
+  assert.equal(budgetLabel({ remaining: -5.1 }), '$5.10 over');
 });
 
 test('CHECK_FIELDS matches the server check fields', () => {

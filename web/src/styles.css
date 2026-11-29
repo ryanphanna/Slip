@@ -1371,6 +1371,48 @@ button:hover {
   font-weight: 400;
 }
 
+/* Budgets on the recap (RYN-866) */
+
+.budget-line {
+  display: block;
+}
+
+.recap-store-name small.budget-over,
+.budget-over {
+  color: #9d4e2d;
+  font-weight: 600;
+}
+
+.section-card .budget-note {
+  font-size: .9rem;
+  margin: -.4rem 0 .75rem;
+}
+
+.budget-list li {
+  flex-wrap: wrap;
+}
+
+.budget-form {
+  align-items: center;
+  display: flex;
+  flex-wrap: wrap;
+  gap: .4rem;
+}
+
+.budget-form input {
+  padding: .5rem .65rem;
+  width: 8rem;
+}
+
+.budget-form button {
+  padding: .5rem .8rem;
+}
+
+.budget-form .status {
+  flex-basis: 100%;
+  margin: 0;
+}
+
 /* Points page */
 
 .points-intro {
