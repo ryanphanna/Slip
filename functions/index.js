@@ -22,12 +22,9 @@ if (!admin.storage) {
 
 const { validateTwilioSignature, sendSms } = require('./lib/twilio');
 const { isMessageProcessed, checkRateLimit } = require('./lib/store');
-const { getMonthlyStats, getSpendingStats, getLastReceipt } = require('./lib/query');
 const { isAllowed, allowedPhones, ownerPhone } = require('./lib/allowlist');
-const { setBudget, getBudgetReport, getBudgetStatus } = require('./lib/budget');
-const { resolveCategory, isSpendingCategory, SPENDING_CATEGORIES } = require('./lib/categories');
-const { formatMoney, alsoSpentLine, currencyOf } = require('./lib/money');
 const { processReceiptMessage } = require('./lib/sms-receipt');
+const { commandReply, oops } = require('./lib/sms-commands');
 const { sendMonthlyDigest, sendWeeklyBudgetCheck } = require('./lib/digest');
 const { summarizeRuntimeHealth } = require('./lib/runtime-health');
 const webApi = require('./lib/web-api');
@@ -37,8 +34,6 @@ const { runHealthAlert } = require('./lib/health-alert');
 const { checkWebhookHealth } = require('./lib/webhook-health');
 const config = require('./lib/config');
 const { callableCode } = require('./lib/errors');
-
-const oops = () => config.ERROR_OPENERS[Math.floor(Math.random() * config.ERROR_OPENERS.length)];
 
 admin.initializeApp({
   storageBucket: process.env.FIREBASE_STORAGE_BUCKET || 'slip-c742b.firebasestorage.app',
@@ -52,6 +47,12 @@ const allowedPhonesSecret = defineSecret('ALLOWED_PHONES');
 const webhookUrlSecret = defineSecret('WEBHOOK_URL');
 
 let startupHealthLogged = false;
+
+// Twilio's "received, nothing more to say" answer. Replies go out via sendSms.
+function twimlOk(res) {
+  res.set('Content-Type', 'text/xml');
+  res.send('<Response/>');
+}
 
 function maskPhone(phone) {
   if (!phone || typeof phone !== 'string') return 'unknown';
@@ -132,8 +133,7 @@ exports.sms = onRequest(
 
     if (!allowedSender) {
       logger.warn('Rejected request from unlisted number', { messageSid, from: maskedFrom });
-      res.set('Content-Type', 'text/xml');
-      res.send('<Response/>');
+      twimlOk(res);
       return;
     }
 
@@ -147,8 +147,7 @@ exports.sms = onRequest(
     }
     if (alreadyProcessed) {
       logger.info('Message already processed (idempotency)', { messageSid });
-      res.set('Content-Type', 'text/xml');
-      res.send('<Response/>');
+      twimlOk(res);
       return;
     }
 
@@ -163,151 +162,31 @@ exports.sms = onRequest(
         ? `${oops()} You've hit your daily limit (${config.RATE_LIMIT_PER_DAY} receipts). Come back tomorrow!`
         : `${oops()} Slow down! You've hit the hourly limit (${config.RATE_LIMIT_PER_HOUR} receipts/hr). Try again in a bit.`;
       await sendSms(from, msg);
-      res.set('Content-Type', 'text/xml');
-      res.send('<Response/>');
+      twimlOk(res);
       return;
     }
 
 
     if (numMedia > config.MAX_MEDIA_ATTACHMENTS) {
       await sendSms(from, `${oops()} I can only handle ${config.MAX_MEDIA_ATTACHMENTS} photos at a time. Try sending one receipt at a time.`);
-      res.set('Content-Type', 'text/xml');
-      res.send('<Response/>');
+      twimlOk(res);
       return;
     }
 
-    // Handle Text Commands
+    // Text commands get their reply straight away; anything else is a receipt.
     if (numMedia === 0) {
-        const bodyText = (req.body.Body || '').trim().toUpperCase();
-        
-        if (bodyText === 'TOTAL' || bodyText.startsWith('TOTAL ')) {
-          const now = new Date();
-          let startDate = null;
-          let label = 'All Time';
-
-          if (bodyText === 'TOTAL MONTH') {
-            startDate = new Date(now.getFullYear(), now.getMonth(), 1);
-            label = now.toLocaleString('default', { month: 'long' });
-          } else if (bodyText === 'TOTAL YEAR') {
-            startDate = new Date(now.getFullYear(), 0, 1);
-            label = String(now.getFullYear());
-          } else {
-            // TOTAL or TOTAL 30 → last 30 days
-            startDate = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000);
-            label = 'Last 30 days';
-          }
-
-          const stats = await getSpendingStats(from, startDate);
-          const receiptWord = stats.count === 1 ? 'receipt' : 'receipts';
-          const hint = bodyText === 'TOTAL' ? '\n\nSend TOTAL MONTH or TOTAL YEAR for other ranges.' : '';
-          const alsoSpent = alsoSpentLine(stats.byCurrency);
-          let message = `${label}: ${formatMoney(stats.total)} (${stats.count} ${receiptWord})${alsoSpent ? `\n${alsoSpent}` : ''}${hint}`;
-
-          try {
-            const report = await getBudgetReport(from);
-            if (Array.isArray(report)) {
-              const activeBudgets = report.filter(r => r.limit > 0);
-              if (activeBudgets.length === 0) {
-                message += '\n\n💡 Tip: Send BUDGET Grocery 500 to set category-specific budgets.';
-              }
-            }
-          } catch (budgetErr) {
-            logger.error('Failed to fetch budget report for tip check', { error: budgetErr.message });
-          }
-
-          await sendSms(from, message);
-          res.set('Content-Type', 'text/xml');
-          res.send('<Response/>');
-          return;
-        }
-
-        if (bodyText === 'SUMMARY') {
-          const stats = await getMonthlyStats(from);
-          const breakdown = Object.entries(stats.categories)
-            .sort((a, b) => b[1] - a[1])
-            .map(([cat, amt]) => `${cat}: ${formatMoney(amt)}`)
-            .join('\n');
-          const alsoSpent = alsoSpentLine(stats.byCurrency);
-          await sendSms(from, `${stats.month} Summary:\n${breakdown}\n\nTotal: ${formatMoney(stats.total)}${alsoSpent ? `\n\n${alsoSpent}` : ''}`);
-          res.set('Content-Type', 'text/xml');
-          res.send('<Response/>');
-          return;
-        }
-
-        if (bodyText === 'LAST') {
-          const last = await getLastReceipt(from);
-          if (!last) {
-            await sendSms(from, 'No receipts found.');
-          } else {
-            const date = last.date || 'unknown date';
-            await sendSms(from, `Last: ${last.merchant} — ${formatMoney(last.total || 0, currencyOf(last))} on ${date} (${last.category})`);
-          }
-          res.set('Content-Type', 'text/xml');
-          res.send('<Response/>');
-          return;
-        }
-
-        if (bodyText === 'BUDGET') {
-          const { report, otherSpend } = await getBudgetStatus(from);
-          const activeBudgets = report.filter(r => r.limit > 0);
-          if (activeBudgets.length === 0) {
-            await sendSms(from, 'No active budgets. Set one via: BUDGET <category> <limit>');
-          } else {
-            const lines = activeBudgets
-              .map(r => `${r.category}: ${formatMoney(r.spent)} / ${formatMoney(r.limit)} (${r.percentage}%)`)
-              .join('\n');
-            const alsoSpent = alsoSpentLine(otherSpend, { note: 'not counted in budgets' });
-            await sendSms(from, `Monthly Budgets:\n${lines}${alsoSpent ? `\n\n${alsoSpent}` : ''}`);
-          }
-          res.set('Content-Type', 'text/xml');
-          res.send('<Response/>');
-          return;
-        }
-
-        if (bodyText.startsWith('BUDGET ')) {
-          const parts = (req.body.Body || '').trim().split(/\s+/);
-          const limitStr = parts[parts.length - 1];
-          const limit = parseFloat(limitStr);
-
-          if (parts.length >= 3 && !isNaN(limit) && limit >= 0) {
-            const typedCategory = parts.slice(1, -1).join(' ');
-            const category = resolveCategory(typedCategory);
-            if (!category) {
-              await sendSms(from, `${oops()} I don't know the category "${typedCategory}". Use one of: ${SPENDING_CATEGORIES.join(', ')}.`);
-            } else if (!isSpendingCategory(category)) {
-              await sendSms(from, `${category} isn't counted as spending, so it can't have a budget. Use one of: ${SPENDING_CATEGORIES.join(', ')}.`);
-            } else {
-              await setBudget(from, category, limit);
-              await sendSms(from, `Budget set: ${category} limit is now ${formatMoney(limit)}.`);
-            }
-          } else {
-            await sendSms(from, `${oops()} That didn't look right. Try: BUDGET <category> <limit> (e.g., BUDGET Grocery 500)`);
-          }
-          res.set('Content-Type', 'text/xml');
-          res.send('<Response/>');
-          return;
-        }
-
-        if (config.GREETING_KEYWORDS.includes(bodyText)) {
-          await sendSms(from, config.ONBOARDING_MESSAGE);
-          res.set('Content-Type', 'text/xml');
-          res.send('<Response/>');
-          return;
-        }
-
-        if (config.COMMAND_KEYWORDS.includes(bodyText)) {
-          await sendSms(from, config.COMMANDS_MESSAGE);
-          res.set('Content-Type', 'text/xml');
-          res.send('<Response/>');
-          return;
-        }
+      const reply = await commandReply(from, req.body.Body);
+      if (reply !== null) {
+        await sendSms(from, reply);
+        twimlOk(res);
+        return;
       }
+    }
 
-      // ACK Twilio immediately — receipt parsing (Gemini) can exceed the 15s webhook
-      // timeout. Processing continues in the background; result arrives via sendSms.
-      res.set('Content-Type', 'text/xml');
-      res.send('<Response/>');
-      processReceiptMessage({ body: req.body, from, maskedFrom, messageSid, numMedia });
+    // ACK Twilio immediately — receipt parsing (Gemini) can exceed the 15s webhook
+    // timeout. Processing continues in the background; result arrives via sendSms.
+    twimlOk(res);
+    processReceiptMessage({ body: req.body, from, maskedFrom, messageSid, numMedia });
   }
 );
 

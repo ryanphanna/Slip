@@ -9,8 +9,7 @@ const { isSpending } = require('./categories');
 const { formatMoney, currencyOf, DEFAULT_CURRENCY } = require('./money');
 const { readReceipt, checkReceipt, flagNotes } = require('./receipt-checks');
 const config = require('./config');
-
-const oops = () => config.ERROR_OPENERS[Math.floor(Math.random() * config.ERROR_OPENERS.length)];
+const { oops } = require('./sms-commands');
 
 // Reads a receipt text message (pasted text or photos), saves the receipt(s)
 // and texts back the result. Runs after Twilio has been answered; a failure
