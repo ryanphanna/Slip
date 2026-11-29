@@ -128,6 +128,25 @@ function dateLooksWrong(date, receivedAt = new Date()) {
   return days > 1 || days < -MAX_RECEIPT_AGE_DAYS;
 }
 
+// A photo read whose year is 1-3 years early (a printed 2026 read as 2024,
+// RYN-73) gets the year that puts it in the normal window before the day it
+// arrived, keeping the month and day. Returns the corrected date, or null when
+// the date looks fine or no single year fits (an old receipt from another time
+// of year, or a later year that would land after it arrived). Only for photo
+// reads: imported receipts can genuinely be years old.
+const MAX_YEAR_MISREAD = 3;
+
+function correctedReceiptYear(date, receivedAt = new Date()) {
+  if (!isRealDate(date) || !dateLooksWrong(date, receivedAt)) return null;
+  const year = Number(date.slice(0, 4));
+  const candidates = [];
+  for (let gap = 1; gap <= MAX_YEAR_MISREAD; gap += 1) {
+    const candidate = `${year + gap}${date.slice(4)}`;
+    if (isRealDate(candidate) && !dateLooksWrong(candidate, receivedAt)) candidates.push(candidate);
+  }
+  return candidates.length === 1 ? candidates[0] : null;
+}
+
 const AMOUNT_TOLERANCE = 0.05;
 
 // True when a parsed receipt's numbers don't add up: the items don't sum to
@@ -245,4 +264,4 @@ function toNumber(val) {
   return isFinite(n) ? round2(n) : null;
 }
 
-module.exports = { validateReceipt, EDITABLE_FIELDS, normalizeMerchant, extractIkeaItemNumber, VALID_CATEGORIES, VALID_TYPES, isRealDate, dateLooksWrong, totalsLookWrong, itemsLookMissing, localDateString, normalizeEditPatch, normalizeItemPatch };
+module.exports = { validateReceipt, EDITABLE_FIELDS, normalizeMerchant, extractIkeaItemNumber, VALID_CATEGORIES, VALID_TYPES, isRealDate, dateLooksWrong, correctedReceiptYear, totalsLookWrong, itemsLookMissing, localDateString, normalizeEditPatch, normalizeItemPatch };

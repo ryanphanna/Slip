@@ -25,7 +25,9 @@ async function saveImageFiles(images, messageSid, prefix) {
   return Promise.all(uploadPromises);
 }
 
-async function saveImages(images, messageSid, receipt = null) {
+// `flagged`: the receipt is already marked for checking (a corrected year,
+// RYN-73), which the receipt alone no longer shows.
+async function saveImages(images, messageSid, receipt = null, { flagged = false } = {}) {
   // Determine prefix: permanent vs temporary
   let prefix = config.STORAGE_PREFIX_TEMPORARY;
   
@@ -42,7 +44,7 @@ async function saveImages(images, messageSid, receipt = null) {
 
     // Receipts flagged for checking keep their photo, so the check can still
     // be done after temporary photos are deleted.
-    const needsCheck = Object.keys(checkFlags(receipt, { fromPhotos: true })).length > 0;
+    const needsCheck = flagged || Object.keys(checkFlags(receipt, { fromPhotos: true })).length > 0;
 
     if (isHighValue || isTaxOrMedical || isLowConfidence || isRndMerchant || needsCheck) {
       prefix = config.STORAGE_PREFIX_PERMANENT;

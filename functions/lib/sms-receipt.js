@@ -98,8 +98,8 @@ function processReceiptMessage({ body, from, maskedFrom, messageSid, numMedia })
           fromPhotos: receiptImages.length > 0,
           messageSid,
           messagePart: part,
-          whileChecking: (clean) => (receiptImages.length > 0
-            ? saveImages(receiptImages, messageSid, clean).catch(err => {
+          whileChecking: (clean, marks) => (receiptImages.length > 0
+            ? saveImages(receiptImages, messageSid, clean, { flagged: Boolean(marks.dateNeedsCheck) }).catch(err => {
                 logger.error('Image storage failed (non-fatal)', { messageSid, error: err.message });
                 return [];
               })

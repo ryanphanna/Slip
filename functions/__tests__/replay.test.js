@@ -102,7 +102,7 @@ describe('replay processMessage', () => {
       msg.from,
       { messageSid: 'SM1', receivedAt: new Date(msg.dateCreated) },
     );
-    expect(saveImages).toHaveBeenCalledWith(expect.any(Array), 'SM1', RECEIPT);
+    expect(saveImages).toHaveBeenCalledWith(expect.any(Array), 'SM1', RECEIPT, { flagged: false });
     expect(saveReceipt).toHaveBeenCalledWith(RECEIPT, msg.from, 'SM1', ['receipts-temporary/SM1/0.jpg'], { dateNeedsCheck: true, ownerUid: 'uid-1' });
   });
 

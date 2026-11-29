@@ -117,7 +117,10 @@ describe('image-store helper', () => {
     const wrongYear = await saveImages(images, 'SM1', { ...base, date: '2019-08-26' });
     const badTotals = await saveImages(images, 'SM2', { ...base, items: [{ name: 'Combo', price: 17.18 }], subtotal: 13.98 });
 
+    const corrected = await saveImages(images, 'SM3', base, { flagged: true });
+
     expect(wrongYear).toEqual(['receipts-permanent/SM1/0.jpg']);
+    expect(corrected).toEqual(['receipts-permanent/SM3/0.jpg']);
     expect(badTotals).toEqual(['receipts-permanent/SM2/0.jpg']);
   });
 

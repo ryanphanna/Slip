@@ -74,7 +74,7 @@ describe('checkedReceipt', () => {
   it('runs the caller\'s work on the clean receipt alongside the checks', async () => {
     const whileChecking = jest.fn(async (clean) => [`photos-for-${clean.merchant}`]);
     const result = await checkedReceipt(GOOD, FROM, { whileChecking });
-    expect(whileChecking).toHaveBeenCalledWith(expect.objectContaining({ merchant: 'Costco' }));
+    expect(whileChecking).toHaveBeenCalledWith(expect.objectContaining({ merchant: 'Costco' }), {});
     expect(result.alongside).toEqual(['photos-for-Costco']);
   });
 
@@ -82,6 +82,14 @@ describe('checkedReceipt', () => {
     seed('old', { from: FROM, messageSid: 'SM1' });
     const { duplicateId } = await checkedReceipt(GOOD, FROM, { messageSid: 'SM1' });
     expect(duplicateId).toBe('old');
+  });
+});
+
+describe('checkedReceipt year correction', () => {
+  it('leaves the year of a non-photo read alone', async () => {
+    const { receipt, flags } = await checkedReceipt({ ...GOOD, date: '2024-10-19' }, FROM, { receivedAt: new Date('2026-10-21T16:00:00Z') });
+    expect(receipt.date).toBe('2024-10-19');
+    expect(flags).toEqual({ dateNeedsCheck: true });
   });
 });
 
@@ -100,6 +108,20 @@ describe('readPhotoReceipt', () => {
     const onTime = await readPhotoReceipt(IMAGES, FROM, { receivedAt: new Date('2025-01-11T12:00:00') });
     expect(late.flags.dateNeedsCheck).toBe(true);
     expect(onTime.flags.dateNeedsCheck).toBeUndefined();
+  });
+
+  it('corrects a year read 2 years early on a photo, keeps it flagged and remembers the read (RYN-73)', async () => {
+    parseReceiptFromBase64.mockResolvedValue({ ...GOOD, date: '2024-10-19' });
+    const { receipt, flags } = await readPhotoReceipt(IMAGES, FROM, { receivedAt: new Date('2026-10-21T16:00:00Z') });
+    expect(receipt.date).toBe('2026-10-19');
+    expect(flags).toEqual({ dateNeedsCheck: true, dateCorrectedFrom: '2024-10-19' });
+  });
+
+  it('checks for duplicates on the corrected date', async () => {
+    seed('twin', { from: FROM, merchantKey: 'costco', total: 23.5, date: '2026-10-19' });
+    parseReceiptFromBase64.mockResolvedValue({ ...GOOD, date: '2024-10-19' });
+    const { flags } = await readPhotoReceipt(IMAGES, FROM, { receivedAt: new Date('2026-10-21T16:00:00Z') });
+    expect(flags).toMatchObject({ possibleDuplicate: true, possibleDuplicateOf: 'twin', dateCorrectedFrom: '2024-10-19' });
   });
 
   it('does not call a receipt being re-read a duplicate of itself', async () => {
@@ -121,7 +143,7 @@ describe('rereadUpdate', () => {
     const update = rereadUpdate({ merchant: ' Metro ', total: 5 }, { totalsNeedCheck: true }, DELETE);
     expect(update).toEqual({
       merchant: ' Metro ', total: 5, merchantKey: 'metro', totalsNeedCheck: true,
-      dateNeedsCheck: DELETE, itemsNeedCheck: DELETE, checkNote: DELETE,
+      dateNeedsCheck: DELETE, dateCorrectedFrom: DELETE, itemsNeedCheck: DELETE, checkNote: DELETE,
     });
   });
 

@@ -1,4 +1,4 @@
-const { validateReceipt, dateLooksWrong, totalsLookWrong, itemsLookMissing } = require('./validate');
+const { validateReceipt, dateLooksWrong, correctedReceiptYear, totalsLookWrong, itemsLookMissing } = require('./validate');
 const { findDuplicate, findPossibleDuplicate } = require('./store');
 const { CHECK_FIELDS, isFlagged } = require('./check-fields');
 
@@ -23,6 +23,15 @@ function discountNotItemized({ items, subtotal, tax, total }) {
   const sum = items.reduce((acc, item) => acc + (typeof item.price === 'number' ? item.price : 0), 0);
   const near = (a, b) => Math.abs(a - b) <= 0.05;
   return Math.abs(sum) > Math.abs(subtotal) + 0.05 && near(subtotal + (typeof tax === 'number' ? tax : 0), total);
+}
+
+// A photo read with a year misread 1-3 years early (RYN-73): the receipt with
+// the corrected date, plus marks that keep it flagged and remember what was
+// read, or null when nothing needs correcting.
+function correctMisreadYear(receipt, receivedAt = new Date()) {
+  const date = correctedReceiptYear(receipt.date, receivedAt);
+  if (!date) return null;
+  return { receipt: { ...receipt, date }, flags: { dateNeedsCheck: true, dateCorrectedFrom: receipt.date } };
 }
 
 // "Check this" marks. `fromPhotos`: only a photo read with no items is
@@ -60,9 +69,13 @@ async function checkReceipt(receipt, from, { receivedAt, fromPhotos, messageSid,
 function flagNotes(receipt, flags) {
   return [
     ...(flags.possibleDuplicate ? ['Possible duplicate of an earlier receipt.'] : []),
-    ...(flags.dateNeedsCheck && receipt.date ? [`Check the date: ${receipt.date} looks wrong.`] : []),
+    ...(flags.dateNeedsCheck && receipt.date
+      ? [flags.dateCorrectedFrom
+        ? `Check the date: read as ${flags.dateCorrectedFrom}, saved as ${receipt.date}.`
+        : `Check the date: ${receipt.date} looks wrong.`]
+      : []),
     ...(flags.totalsNeedCheck ? ['Check the amounts: the items, tax and total don\'t add up.'] : []),
   ];
 }
 
-module.exports = { readReceipt, checkFlags, checkReceipt, flagNotes, CHECK_FIELDS, isFlagged, discountNotItemized, DISCOUNT_NOTE };
+module.exports = { readReceipt, correctMisreadYear, checkFlags, checkReceipt, flagNotes, CHECK_FIELDS, isFlagged, discountNotItemized, DISCOUNT_NOTE };

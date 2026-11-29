@@ -1,5 +1,5 @@
 const { parseReceiptFromBase64, parseReceiptFromText, photoReadNothing } = require('./receipt');
-const { readReceipt, checkReceipt } = require('./receipt-checks');
+const { readReceipt, correctMisreadYear, checkReceipt } = require('./receipt-checks');
 const { appError } = require('./errors');
 const { merchantKey } = require('./merchant-key');
 
@@ -33,12 +33,18 @@ async function readText(text, { isFirstReceipt = false } = {}) {
 // duplicateId, flags } as checkReceipt returns them. `whileChecking(receipt)`
 // is optional work that needs the clean receipt (storing its photos); it runs
 // alongside the checks and its result comes back as `alongside`.
+// A photo read whose year came out 1-3 years early is corrected first, so the
+// duplicate checks see the right date, and stays flagged (RYN-73).
+// `whileChecking(receipt, marks)` gets the marks known before the checks run.
 async function checkedReceipt(raw, from, { whileChecking, ...checkOptions } = {}) {
-  const receipt = readReceipt(raw);
+  const read = readReceipt(raw);
+  const corrected = checkOptions.fromPhotos ? correctMisreadYear(read, checkOptions.receivedAt) : null;
+  const receipt = corrected ? corrected.receipt : read;
   const [alongside, checks] = await Promise.all([
-    whileChecking ? whileChecking(receipt) : undefined,
+    whileChecking ? whileChecking(receipt, corrected ? corrected.flags : {}) : undefined,
     checkReceipt(receipt, from, checkOptions),
   ]);
+  if (corrected && checks.flags) checks.flags = { ...checks.flags, ...corrected.flags };
   return { receipt, ...checks, alongside };
 }
 
@@ -51,7 +57,7 @@ async function readPhotoReceipt(images, from, { isFirstReceipt, nothingMessage, 
 
 // Marks a fresh read raises on its own. A re-read clears any it no longer
 // raises; marks from elsewhere (possible duplicate, statement, currency) stay.
-const READ_MARKS = ['dateNeedsCheck', 'totalsNeedCheck', 'itemsNeedCheck', 'checkNote'];
+const READ_MARKS = ['dateNeedsCheck', 'dateCorrectedFrom', 'totalsNeedCheck', 'itemsNeedCheck', 'checkNote'];
 
 // The fields to write over a saved receipt that was read again: the new read,
 // its search key and its marks. `deleteField` is Firestore's FieldValue.delete().

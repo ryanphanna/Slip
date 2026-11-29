@@ -1,4 +1,4 @@
-const { checkFlags, discountNotItemized, DISCOUNT_NOTE, isFlagged } = require('../lib/receipt-checks');
+const { checkFlags, correctMisreadYear, flagNotes, discountNotItemized, DISCOUNT_NOTE, isFlagged } = require('../lib/receipt-checks');
 
 const when = new Date('2026-10-20T12:00:00');
 
@@ -26,5 +26,23 @@ describe('checkFlags', () => {
   it('gives no note when the amounts are simply wrong', () => {
     const flags = checkFlags({ date: '2026-10-20', items: [{ price: 2 }], subtotal: 2, tax: 0.1, total: 5 }, { receivedAt: when });
     expect(flags).toEqual({ totalsNeedCheck: true });
+  });
+});
+
+describe('correctMisreadYear (RYN-73)', () => {
+  it('returns the corrected receipt with marks that keep it flagged', () => {
+    const fixed = correctMisreadYear({ merchant: 'Indigo', date: '2024-10-18' }, when);
+    expect(fixed).toEqual({
+      receipt: { merchant: 'Indigo', date: '2026-10-18' },
+      flags: { dateNeedsCheck: true, dateCorrectedFrom: '2024-10-18' },
+    });
+    expect(correctMisreadYear({ date: '2026-10-18' }, when)).toBeNull();
+  });
+
+  it('says what was read in the text reply', () => {
+    expect(flagNotes({ date: '2026-10-18' }, { dateNeedsCheck: true, dateCorrectedFrom: '2024-10-18' }))
+      .toEqual(['Check the date: read as 2024-10-18, saved as 2026-10-18.']);
+    expect(flagNotes({ date: '2019-08-26' }, { dateNeedsCheck: true }))
+      .toEqual(['Check the date: 2019-08-26 looks wrong.']);
   });
 });

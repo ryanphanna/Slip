@@ -16,6 +16,10 @@ Documented parsing edge cases and known limitations.
 
 **Fix (2026-09-03):** Added explicit guidance to the Gemini prompt (`functions/lib/gemini.js`) to read the year digit by digit, flagged 6/4 as an easily-confused pair, and to cross-check the date against itself when it's printed more than once on the same receipt. Not yet verified against a real recurrence — revisit if this keeps happening.
 
+**Recurrence (RYN-73):** A re-test still read the wrong year on 2 of 27 receipts, even with today's date in the prompt.
+
+**Fix (2026-11-29):** Photo reads are now corrected after the read (`correctedReceiptYear` in `functions/lib/validate.js`): when the year is 1–3 years early and exactly one later year puts the same month and day in the normal window before the receipt arrived (at most 120 days before, not after), that year is used. The receipt stays flagged "Check the date", keeps its photo, and stores what was read in `dateCorrectedFrom`. Imports (email, AI assistant, statements) are never corrected, since their receipts can really be old. A genuinely old photo from the same time of year a few years back would be wrongly moved forward; the flag and `dateCorrectedFrom` make that easy to spot and undo.
+
 ---
 
 ## Resolved

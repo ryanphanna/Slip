@@ -1,4 +1,4 @@
-const { validateReceipt, extractIkeaItemNumber, normalizeEditPatch, isRealDate, dateLooksWrong, totalsLookWrong, itemsLookMissing, localDateString, normalizeMerchant } = require('../lib/validate');
+const { validateReceipt, extractIkeaItemNumber, normalizeEditPatch, isRealDate, dateLooksWrong, correctedReceiptYear, totalsLookWrong, itemsLookMissing, localDateString, normalizeMerchant } = require('../lib/validate');
 const config = require('../lib/config');
 
 describe('validateReceipt', () => {
@@ -338,6 +338,35 @@ describe('dateLooksWrong', () => {
   it('uses Toronto time for the received day', () => {
     // 02:00 UTC on Oct 22 is still Oct 21 in Toronto.
     expect(localDateString(new Date('2026-10-22T02:00:00Z'))).toBe('2026-10-21');
+  });
+});
+
+describe('correctedReceiptYear (RYN-73)', () => {
+  const received = new Date('2026-10-21T16:00:00Z');
+
+  it('moves a year read 1-3 years early to the year that fits', () => {
+    expect(correctedReceiptYear('2024-10-19', received)).toBe('2026-10-19');
+    expect(correctedReceiptYear('2025-09-02', received)).toBe('2026-09-02');
+    expect(correctedReceiptYear('2023-08-01', received)).toBe('2026-08-01');
+  });
+
+  it('keeps a December receipt sent in January in December', () => {
+    expect(correctedReceiptYear('2023-12-28', new Date('2026-01-03T16:00:00Z'))).toBe('2025-12-28');
+  });
+
+  it('leaves dates alone that look fine or that no single year explains', () => {
+    expect(correctedReceiptYear('2026-10-19', received)).toBeNull();
+    expect(correctedReceiptYear(null, received)).toBeNull();
+    expect(correctedReceiptYear('2022-10-19', received)).toBeNull(); // 4 years
+    expect(correctedReceiptYear('2024-03-15', received)).toBeNull(); // other time of year: an old receipt
+    expect(correctedReceiptYear('2024-10-25', received)).toBeNull(); // would be after it arrived
+    expect(correctedReceiptYear('2026-12-01', received)).toBeNull(); // future, not early
+    expect(correctedReceiptYear('2026-02-30', received)).toBeNull();
+  });
+
+  it('does not invent February 29 in a year without one', () => {
+    expect(correctedReceiptYear('2024-02-29', new Date('2026-03-05T16:00:00Z'))).toBeNull();
+    expect(correctedReceiptYear('2026-02-28', new Date('2028-03-05T16:00:00Z'))).toBe('2028-02-28');
   });
 });
 

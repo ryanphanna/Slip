@@ -114,7 +114,7 @@ async function processMessage(client, msg, { notify }) {
     return { status: 'skipped', reason: 'duplicate', duplicateId };
   }
 
-  const imagePaths = await saveImages(images, msg.sid, receipt);
+  const imagePaths = await saveImages(images, msg.sid, receipt, { flagged: Boolean(flags.dateCorrectedFrom) });
   const ownerUid = await ownerUidFor(msg.from);
   await saveReceipt(receipt, msg.from, msg.sid, imagePaths, { ...flags, ...(ownerUid ? { ownerUid } : {}) });
 
