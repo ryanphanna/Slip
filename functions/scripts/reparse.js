@@ -4,42 +4,11 @@
 //   node scripts/reparse.js <docId> [<docId> ...]
 //   node scripts/reparse.js --dry-run <docId>
 
-const path = require('path');
-const fs = require('fs');
-const { execFileSync } = require('child_process');
 const admin = require('firebase-admin');
 const { initializeAdminApp } = require('../lib/admin');
+const { loadDotenv, getConfig } = require('../lib/script-env');
 
-function loadDotenv(filePath) {
-  if (!fs.existsSync(filePath)) return;
-  const lines = fs.readFileSync(filePath, 'utf8').split(/\r?\n/);
-  for (const line of lines) {
-    const trimmed = line.trim();
-    if (!trimmed || trimmed.startsWith('#')) continue;
-    const match = trimmed.match(/^([A-Za-z_][A-Za-z0-9_]*)=(.*)$/);
-    if (!match || process.env[match[1]]) continue;
-    let value = match[2].trim();
-    if ((value.startsWith('"') && value.endsWith('"')) || (value.startsWith("'") && value.endsWith("'"))) {
-      value = value.slice(1, -1);
-    }
-    process.env[match[1]] = value;
-  }
-}
-
-function getSecret(name) {
-  const version = process.env.SMOKE_SECRET_VERSION || '1';
-  try {
-    return execFileSync('firebase', ['functions:secrets:access', `${name}@${version}`], {
-      encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'],
-    }).trim();
-  } catch (_) { return ''; }
-}
-
-function getConfig(name) {
-  return process.env[name] || getSecret(name) || '';
-}
-
-loadDotenv(path.join(__dirname, '..', '.env'));
+loadDotenv();
 process.env.GEMINI_API_KEY = process.env.GEMINI_API_KEY || getConfig('GEMINI_API_KEY');
 
 initializeAdminApp();

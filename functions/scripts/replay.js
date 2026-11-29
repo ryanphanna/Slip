@@ -1,7 +1,4 @@
 #!/usr/bin/env node
-const fs = require('fs');
-const path = require('path');
-const { execFileSync } = require('child_process');
 const twilio = require('twilio');
 const { initializeAdminApp } = require('../lib/admin');
 const { fetchMedia } = require('../lib/twilio');
@@ -9,60 +6,12 @@ const { readPhotoReceipt } = require('../lib/receipt-pipeline');
 const { saveReceipt } = require('../lib/store');
 const { saveImages } = require('../lib/image-store');
 const { parsePhones } = require('../lib/phones');
+const { loadDotenv, getConfig, requireConfig } = require('../lib/script-env');
 
 const initializedAdmin = initializeAdminApp();
 const admin = initializedAdmin && initializedAdmin.admin ? initializedAdmin.admin : require('firebase-admin');
 
-function loadDotenv(filePath) {
-  if (!fs.existsSync(filePath)) return;
-
-  const lines = fs.readFileSync(filePath, 'utf8').split(/\r?\n/);
-  for (const line of lines) {
-    const trimmed = line.trim();
-    if (!trimmed || trimmed.startsWith('#')) continue;
-    const match = trimmed.match(/^([A-Za-z_][A-Za-z0-9_]*)=(.*)$/);
-    if (!match || process.env[match[1]]) continue;
-
-    let value = match[2].trim();
-    if (
-      (value.startsWith('"') && value.endsWith('"')) ||
-      (value.startsWith("'") && value.endsWith("'"))
-    ) {
-      value = value.slice(1, -1);
-    }
-    process.env[match[1]] = value;
-  }
-}
-
-loadDotenv(path.join(__dirname, '..', '.env'));
-
-function getEnv(name, fallback = '') {
-  return process.env[name] || fallback;
-}
-
-function getSecret(name) {
-  const version = process.env.SMOKE_SECRET_VERSION || '1';
-  try {
-    return execFileSync('firebase', ['functions:secrets:access', `${name}@${version}`], {
-      encoding: 'utf8',
-      stdio: ['ignore', 'pipe', 'ignore'],
-    }).trim();
-  } catch (_) {
-    return '';
-  }
-}
-
-function getConfig(name, fallback = '') {
-  return getEnv(name) || getSecret(name) || fallback;
-}
-
-function requireConfig(name) {
-  const value = getConfig(name);
-  if (!value) {
-    throw new Error(`Missing required config: ${name}`);
-  }
-  return value;
-}
+loadDotenv();
 
 function parseArgs(argv) {
   const args = {
