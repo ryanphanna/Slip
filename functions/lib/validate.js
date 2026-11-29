@@ -120,12 +120,22 @@ function localDateString(when = new Date()) {
 // date, after the day the receipt arrived (one day of slack for time zones),
 // or months before it. Wrong years (2026 read as 2024) and YY/MM/DD dates read
 // as DD/MM/YY both land far outside this window.
+function daysAfterArrival(date, receivedAt) {
+  const received = Date.parse(`${localDateString(receivedAt)}T00:00:00Z`);
+  return (Date.parse(`${date}T00:00:00Z`) - received) / 86400000;
+}
+
 function dateLooksWrong(date, receivedAt = new Date()) {
   if (date == null) return false;
   if (!isRealDate(date)) return true;
-  const received = Date.parse(`${localDateString(receivedAt)}T00:00:00Z`);
-  const days = (Date.parse(`${date}T00:00:00Z`) - received) / 86400000;
+  const days = daysAfterArrival(date, receivedAt);
   return days > 1 || days < -MAX_RECEIPT_AGE_DAYS;
+}
+
+// True when a real date falls after the day the receipt arrived (same one day
+// of slack as dateLooksWrong).
+function dateAfterArrival(date, receivedAt = new Date()) {
+  return isRealDate(date) && daysAfterArrival(date, receivedAt) > 1;
 }
 
 // A photo read whose year is 1-3 years early (a printed 2026 read as 2024,
@@ -264,4 +274,4 @@ function toNumber(val) {
   return isFinite(n) ? round2(n) : null;
 }
 
-module.exports = { validateReceipt, EDITABLE_FIELDS, normalizeMerchant, extractIkeaItemNumber, VALID_CATEGORIES, VALID_TYPES, isRealDate, dateLooksWrong, correctedReceiptYear, totalsLookWrong, itemsLookMissing, localDateString, normalizeEditPatch, normalizeItemPatch };
+module.exports = { validateReceipt, EDITABLE_FIELDS, normalizeMerchant, extractIkeaItemNumber, VALID_CATEGORIES, VALID_TYPES, isRealDate, dateLooksWrong, dateAfterArrival, correctedReceiptYear, totalsLookWrong, itemsLookMissing, localDateString, normalizeEditPatch, normalizeItemPatch };

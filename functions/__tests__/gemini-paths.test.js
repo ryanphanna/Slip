@@ -3,7 +3,7 @@ jest.mock('firebase-functions/logger', () => ({ info: jest.fn(), warn: jest.fn()
 
 const { GoogleGenerativeAI } = require('@google/generative-ai');
 const config = require('../lib/config');
-const { parseReceiptFromBase64, parseReceiptFromText, parseReceiptFromUrl, groupReceiptPhotos } = require('../lib/gemini');
+const { parseReceiptFromBase64, parseReceiptImagesOnPro, parseReceiptFromText, parseReceiptFromUrl, groupReceiptPhotos } = require('../lib/gemini');
 
 // Each step is an object (JSON reply), a raw string (reply text), an Error, or a function.
 function setup(...steps) {
@@ -38,8 +38,9 @@ describe('gemini model routing', () => {
 
   it('forcePro goes straight to the pro model', async () => {
     const { models } = setup(GOOD);
-    await parseReceiptFromBase64(ONE, 'key', true);
+    const result = await parseReceiptFromBase64(ONE, 'key', true);
     expect(models).toEqual(['gemini-pro-latest']);
+    expect(result.readOnPro).toBe(true);
   });
 
   it('accepts a result with no confidence field when everything else is present', async () => {
@@ -53,6 +54,27 @@ describe('gemini model routing', () => {
     const { generateContent } = setup({ ...GOOD, total: null }, GOOD);
     await expect(parseReceiptFromBase64(ONE, 'key')).resolves.toEqual(GOOD);
     expect(generateContent).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe('which model read the photos (RYN-73)', () => {
+  it('marks a Pro read with a hidden readOnPro, and a Flash read not at all', async () => {
+    setup({ ...GOOD, confidence: 0.4 }, GOOD);
+    const escalated = await parseReceiptFromBase64(ONE, 'key');
+    expect(escalated.readOnPro).toBe(true);
+    expect(Object.keys(escalated)).not.toContain('readOnPro');
+    setup(GOOD);
+    expect((await parseReceiptFromBase64(ONE, 'key')).readOnPro).toBeUndefined();
+  });
+
+  it('parseReceiptImagesOnPro reads once on Pro with the receipt prompt and no fallback', async () => {
+    const { models, calls } = setup(GOOD);
+    const result = await parseReceiptImagesOnPro(ONE, 'key');
+    expect(models).toEqual(['gemini-pro-latest']);
+    expect(calls[0].some((part) => part.text && part.text.includes("Today's date is"))).toBe(true);
+    expect(result.readOnPro).toBe(true);
+    setup(new Error('boom'));
+    await expect(parseReceiptImagesOnPro(ONE, 'key')).rejects.toThrow('boom');
   });
 });
 

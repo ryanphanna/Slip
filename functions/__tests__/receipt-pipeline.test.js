@@ -3,12 +3,13 @@ const { createFakeFirestore } = require('../test-helpers/fake-firestore');
 jest.mock('firebase-admin', () => ({ firestore: jest.fn() }));
 jest.mock('../lib/receipt', () => ({
   parseReceiptFromBase64: jest.fn(),
+  rereadPhotosOnPro: jest.fn(),
   parseReceiptFromText: jest.fn(),
   photoReadNothing: (raw) => !raw || (raw.merchant == null && raw.total == null && (!Array.isArray(raw.items) || raw.items.length === 0)),
 }));
 
 const admin = require('firebase-admin');
-const { parseReceiptFromBase64, parseReceiptFromText } = require('../lib/receipt');
+const { parseReceiptFromBase64, rereadPhotosOnPro, parseReceiptFromText } = require('../lib/receipt');
 const { localDateString } = require('../lib/validate');
 const {
   readPhotos, readText, checkedReceipt, readPhotoReceipt, rereadUpdate,
@@ -29,6 +30,7 @@ beforeEach(() => {
   admin.firestore.mockReturnValue(fake.db);
   admin.firestore.FieldValue = fake.db.FieldValue;
   parseReceiptFromBase64.mockReset();
+  rereadPhotosOnPro.mockReset();
   parseReceiptFromText.mockReset();
 });
 
@@ -112,6 +114,7 @@ describe('readPhotoReceipt', () => {
 
   it('corrects a year read 2 years early on a photo, keeps it flagged and remembers the read (RYN-73)', async () => {
     parseReceiptFromBase64.mockResolvedValue({ ...GOOD, date: '2024-10-19' });
+    rereadPhotosOnPro.mockResolvedValue({ ...GOOD, date: '2024-10-19' });
     const { receipt, flags } = await readPhotoReceipt(IMAGES, FROM, { receivedAt: new Date('2026-10-21T16:00:00Z') });
     expect(receipt.date).toBe('2026-10-19');
     expect(flags).toEqual({ dateNeedsCheck: true, dateCorrectedFrom: '2024-10-19' });
@@ -120,6 +123,7 @@ describe('readPhotoReceipt', () => {
   it('checks for duplicates on the corrected date', async () => {
     seed('twin', { from: FROM, merchantKey: 'costco', total: 23.5, date: '2026-10-19' });
     parseReceiptFromBase64.mockResolvedValue({ ...GOOD, date: '2024-10-19' });
+    rereadPhotosOnPro.mockResolvedValue({ ...GOOD, date: '2024-10-19' });
     const { flags } = await readPhotoReceipt(IMAGES, FROM, { receivedAt: new Date('2026-10-21T16:00:00Z') });
     expect(flags).toMatchObject({ possibleDuplicate: true, possibleDuplicateOf: 'twin', dateCorrectedFrom: '2024-10-19' });
   });
@@ -133,6 +137,84 @@ describe('readPhotoReceipt', () => {
     seed('other', { from: FROM, merchantKey: 'costco', total: 23.5, date: TODAY });
     const withTwin = await readPhotoReceipt(IMAGES, FROM, { skipResendCheck: true, excludeId: 'self' });
     expect(withTwin.flags).toMatchObject({ possibleDuplicate: true, possibleDuplicateOf: 'other' });
+  });
+});
+
+describe('second look at an early year on Pro (RYN-73)', () => {
+  const ARRIVED = new Date('2026-10-21T16:00:00Z');
+  const EARLY = { ...GOOD, date: '2024-10-19' };
+  const onPro = (raw) => Object.defineProperty({ ...raw }, 'readOnPro', { value: true });
+
+  it('uses Pro\'s whole read when Pro gets a believable year, with no correction mark', async () => {
+    parseReceiptFromBase64.mockResolvedValue(EARLY);
+    rereadPhotosOnPro.mockResolvedValue({ ...GOOD, merchant: 'Costco Wholesale', date: '2026-10-19' });
+    const { raw, receipt, flags } = await readPhotoReceipt(IMAGES, FROM, { receivedAt: ARRIVED });
+    expect(rereadPhotosOnPro).toHaveBeenCalledTimes(1);
+    expect(rereadPhotosOnPro).toHaveBeenCalledWith(IMAGES);
+    expect(raw.merchant).toBe('Costco Wholesale');
+    expect(receipt).toMatchObject({ merchant: 'Costco Wholesale', date: '2026-10-19' });
+    expect(flags).toEqual({});
+  });
+
+  it('still flags a Pro date the normal checks question, without a correction mark', async () => {
+    parseReceiptFromBase64.mockResolvedValue(EARLY);
+    rereadPhotosOnPro.mockResolvedValue({ ...GOOD, date: '2026-03-02' });
+    const { receipt, flags } = await readPhotoReceipt(IMAGES, FROM, { receivedAt: ARRIVED });
+    expect(receipt.date).toBe('2026-03-02');
+    expect(flags).toEqual({ dateNeedsCheck: true });
+  });
+
+  it('falls back to correcting the year when Pro reads it early too', async () => {
+    parseReceiptFromBase64.mockResolvedValue(EARLY);
+    rereadPhotosOnPro.mockResolvedValue({ ...GOOD, merchant: 'Other', date: '2025-10-19' });
+    const { receipt, flags } = await readPhotoReceipt(IMAGES, FROM, { receivedAt: ARRIVED });
+    expect(rereadPhotosOnPro).toHaveBeenCalledTimes(1);
+    expect(receipt).toMatchObject({ merchant: 'Costco', date: '2026-10-19' });
+    expect(flags).toEqual({ dateNeedsCheck: true, dateCorrectedFrom: '2024-10-19' });
+  });
+
+  it('falls back when Pro gives no date or one after the photos arrived', async () => {
+    parseReceiptFromBase64.mockResolvedValue(EARLY);
+    for (const date of [null, '2026-11-30']) {
+      rereadPhotosOnPro.mockResolvedValueOnce({ ...GOOD, date });
+      const { receipt, flags } = await readPhotoReceipt(IMAGES, FROM, { receivedAt: ARRIVED });
+      expect(receipt.date).toBe('2026-10-19');
+      expect(flags).toEqual({ dateNeedsCheck: true, dateCorrectedFrom: '2024-10-19' });
+    }
+  });
+
+  it('falls back to correcting the year when the Pro re-read fails or times out', async () => {
+    parseReceiptFromBase64.mockResolvedValue(EARLY);
+    rereadPhotosOnPro.mockRejectedValue(new Error('Gemini call timed out after 30000ms'));
+    const { receipt, flags } = await readPhotoReceipt(IMAGES, FROM, { receivedAt: ARRIVED });
+    expect(rereadPhotosOnPro).toHaveBeenCalledTimes(1);
+    expect(receipt.date).toBe('2026-10-19');
+    expect(flags).toEqual({ dateNeedsCheck: true, dateCorrectedFrom: '2024-10-19' });
+  });
+
+  it('makes no second call when the first read was already on Pro', async () => {
+    parseReceiptFromBase64.mockResolvedValue(onPro(EARLY));
+    const first = await readPhotoReceipt(IMAGES, FROM, { receivedAt: ARRIVED, isFirstReceipt: true });
+    expect(parseReceiptFromBase64).toHaveBeenCalledWith(IMAGES, undefined, true);
+    expect(rereadPhotosOnPro).not.toHaveBeenCalled();
+    expect(first.flags).toEqual({ dateNeedsCheck: true, dateCorrectedFrom: '2024-10-19' });
+  });
+
+  it('makes no second call for a year that looks fine or a date with no single fix', async () => {
+    parseReceiptFromBase64.mockResolvedValue(GOOD);
+    await readPhotos(IMAGES);
+    parseReceiptFromBase64.mockResolvedValue({ ...GOOD, date: '2024-05-01' });
+    await readPhotos(IMAGES, { receivedAt: ARRIVED });
+    expect(rereadPhotosOnPro).not.toHaveBeenCalled();
+  });
+
+  it('judges the year against when the photos arrived, not now', async () => {
+    parseReceiptFromBase64.mockResolvedValue({ ...GOOD, date: '2023-01-10' });
+    rereadPhotosOnPro.mockResolvedValue({ ...GOOD, date: '2025-01-10' });
+    const { receipt, flags } = await readPhotoReceipt(IMAGES, FROM, { receivedAt: new Date('2025-01-11T12:00:00') });
+    expect(rereadPhotosOnPro).toHaveBeenCalledTimes(1);
+    expect(receipt.date).toBe('2025-01-10');
+    expect(flags.dateNeedsCheck).toBeUndefined();
   });
 });
 

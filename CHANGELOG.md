@@ -23,7 +23,7 @@ All notable changes to this project will be documented in this file.
 - **Vague web app errors**: opening or saving a receipt or item without an id, or retrying a failure with nothing stored to read, showed a generic server error instead of saying what was wrong. (RYN-878)
 - **Replayed and re-read receipts skipped the checks**: receipts saved by the replay and reparse scripts now get the same check marks as a texted receipt, judged by when it first arrived, and a blank re-read no longer wipes a good receipt. (RYN-880)
 - **Retry from the web app couldn't read receipts once deployed**: the retry never had access to the Gemini key, so every retry failed. (RYN-75)
-- **Receipt photos read 2 years early**: when the year on a photographed receipt comes out 1 to 3 years before it was sent and only one year fits, Slip now uses that year, says so in the reply and keeps the receipt flagged to check. Imported receipts are left as they are. (RYN-73)
+- **Receipt photos read 2 years early**: when the year on a photographed receipt comes out 1 to 3 years before it was sent and only one year fits, Slip first reads it again on the stronger model and uses that read if its date makes sense; if not, it uses the one year that fits, says so in the reply and keeps the receipt flagged to check. Imported receipts are left as they are. (RYN-73)
 
 ## [1.7.0] — 2026-11-06
 

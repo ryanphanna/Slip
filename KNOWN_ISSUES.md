@@ -20,6 +20,8 @@ Documented parsing edge cases and known limitations.
 
 **Fix (2026-11-29):** Photo reads are now corrected after the read (`correctedReceiptYear` in `functions/lib/validate.js`): when the year is 1–3 years early and exactly one later year puts the same month and day in the normal window before the receipt arrived (at most 120 days before, not after), that year is used. The receipt stays flagged "Check the date", keeps its photo, and stores what was read in `dateCorrectedFrom`. Imports (email, AI assistant, statements) are never corrected, since their receipts can really be old. A genuinely old photo from the same time of year a few years back would be wrongly moved forward; the flag and `dateCorrectedFrom` make that easy to spot and undo.
 
+**Second read (2026-11-29):** Before that correction, a photo read whose year looks 1–3 years early is read once more on the Pro model (`readPhotos` in `functions/lib/receipt-pipeline.js`), unless the first read already came from Pro. If Pro's date is real, not after arrival and not 1–3 years early itself, Pro's whole read is used with no `dateCorrectedFrom`; otherwise (still early, no date, error or timeout) the correction above applies.
+
 ---
 
 ## Resolved

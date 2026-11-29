@@ -11,6 +11,7 @@ const {
   parseReceiptFromBase64: _parseBase64,
   parseReceiptFromText: _parseText,
   parseReceiptFromUrl: _parseUrl,
+  parseReceiptImagesOnPro: _parseImagesOnPro,
   groupReceiptPhotos: _groupPhotos,
 } = require('./gemini');
 
@@ -48,6 +49,11 @@ async function parseReceiptFromBase64(images, mimeType, forcePro = false) {
   }
 }
 
+// Reads receipt photos once more on the Pro model (RYN-73).
+async function rereadPhotosOnPro(images) {
+  return _parseImagesOnPro(images, geminiApiKey.value());
+}
+
 async function groupReceiptPhotos(images) {
   return _groupPhotos(images, geminiApiKey.value());
 }
@@ -75,5 +81,6 @@ module.exports = {
   photoReadNothing,
   parseReceiptFromUrl,
   parseReceiptFromBase64,
+  rereadPhotosOnPro,
   parseReceiptFromText,
 };

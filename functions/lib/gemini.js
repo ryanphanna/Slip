@@ -84,6 +84,14 @@ function buildImagePromptParts(images) {
   }));
 }
 
+// A result the Pro model produced carries a hidden `readOnPro` mark, so a
+// caller can tell a second look on Pro would only repeat it (RYN-73). Hidden
+// (non-enumerable) so it is never copied into a saved receipt.
+function markReadOnPro(parsed) {
+  if (parsed && typeof parsed === 'object') Object.defineProperty(parsed, 'readOnPro', { value: true });
+  return parsed;
+}
+
 async function parseWithPro(promptParts, apiKey) {
   const genAI = new GoogleGenerativeAI(apiKey);
   const model = genAI.getGenerativeModel({
@@ -92,7 +100,19 @@ async function parseWithPro(promptParts, apiKey) {
   });
 
   const result = await withTimeout(model.generateContent(promptParts), config.GEMINI_TIMEOUT_MS);
-  return cleanJsonResponse(result.response.text());
+  return markReadOnPro(cleanJsonResponse(result.response.text()));
+}
+
+function receiptImagePromptParts(images) {
+  const promptParts = buildImagePromptParts(images);
+  promptParts.push({ text: PROMPT }, datePromptPart());
+  return promptParts;
+}
+
+// Reads receipt photos once on the Pro model, with no Flash step and no
+// fallback: a second look when the first read's year looks wrong (RYN-73).
+async function parseReceiptImagesOnPro(images, apiKey) {
+  return parseWithPro(receiptImagePromptParts(images), apiKey);
 }
 
 async function extractReceiptTextFromBase64(images, apiKey) {
@@ -127,8 +147,7 @@ async function parseReceiptFromBase64(images, apiKey, forcePro = false) {
 
   const genAI = new GoogleGenerativeAI(apiKey);
 
-  const promptParts = buildImagePromptParts(images);
-  promptParts.push({ text: PROMPT }, datePromptPart());
+  const promptParts = receiptImagePromptParts(images);
 
   if (forcePro) {
     logger.info('Bypassing Flash model: prioritizing first-time user parsing on Pro');
@@ -168,7 +187,8 @@ async function parseReceiptFromBase64(images, apiKey, forcePro = false) {
         wrapped.cause = proErr;
         throw wrapped;
       }
-      return await parseReceiptFromText(ocrText, apiKey);
+      // Pro transcribed the photos, so a second look on Pro would only repeat it.
+      return markReadOnPro(await parseReceiptFromText(ocrText, apiKey));
     }
   }
 }
@@ -268,6 +288,7 @@ module.exports = {
   PROMPT,
   groupReceiptPhotos,
   parseReceiptFromBase64,
+  parseReceiptImagesOnPro,
   parseReceiptFromText,
   parseReceiptFromUrl,
   cleanJsonResponse,   // exported for advanced script use if needed
