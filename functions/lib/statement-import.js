@@ -332,9 +332,14 @@ function guess(name) {
 const RECURRING = /apple\.com\/bill|spotify|netflix|claude|openai|koodo|hydro|insurance|goodlife|membership fee|manulife|nslsc|ymca/i;
 const stripNumbers = (text) => String(text || '').replace(/\S*\d[\d-]{4,}\S*/g, '').replace(/\s+/g, ' ').trim();
 
-// Names for Transfer lines.
-function transferName(text) {
+// Names for Transfer lines. `amount` is positive for money out.
+function transferName(text, amount = 0) {
   const m = String(text || '').toUpperCase();
+  // A card balance transfer arriving in chequing ("MBNA ... PERSONAL BT").
+  if (/\bBT$|BALANCE TRANSFER/.test(m) && !/FEE/.test(m)) {
+    if (amount < 0) return `Balance transfer from ${/MBNA/.test(m) ? 'MBNA Mastercard' : 'credit card'}`;
+    return 'Balance transfer';
+  }
   if (/PAYMENT RECEIVED|PAYMENT - THANK|PAYMENT THANK/.test(m)) return 'Card payment received';
   if (/AMERICAN EXPRESS|AMEX/.test(m)) return 'Payment to Amex';
   if (/VISA SIMPLII|SIMPLII.*VISA/.test(m)) return 'Payment to Simplii Visa';
@@ -407,7 +412,7 @@ function entryFor(t, bucket, { rule, learned, key }) {
   let isSubscription = RECURRING.test(t.description || text);
   if (bucket === 'transfer' || bucket === 'income') {
     category = bucket === 'income' ? 'Income' : 'Transfer';
-    merchant = bucket === 'income' ? (stripNumbers(text).slice(0, 80) || 'Income') : transferName(t.description || text);
+    merchant = bucket === 'income' ? (stripNumbers(text).slice(0, 80) || 'Income') : transferName(t.description || text, amount);
     isSubscription = false;
   } else {
     const known = learned.get(nameKey(text));

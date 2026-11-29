@@ -400,3 +400,19 @@ describe('deleted receipts (RYN-865)', () => {
     expect(statementTombstone('r2', { from: '+1', merchant: 'A' })).toBeNull();
   });
 });
+
+describe('balance transfers', () => {
+  test('money arriving in chequing from a card balance transfer is a transfer in, not a payment out', () => {
+    const t = tx({ account: 'Pretend Chequing', description: 'MBNA Canada Personal BT', amount: -500, kind: 'transfer' });
+    t.bucket = classify(t);
+    expect(t.bucket).toBe('transfer');
+    const { entries } = planEntries([t]);
+    expect(entries[0].args).toMatchObject({ merchant: 'Balance transfer from MBNA Mastercard', category: 'Transfer', type: 'refund' });
+  });
+
+  test('a card payment to MBNA from chequing keeps its name', () => {
+    const t = tx({ account: 'Pretend Chequing', description: 'MBNA', amount: 200, kind: 'card-payment' });
+    const { entries } = planEntries([t]);
+    expect(entries[0].args.merchant).toBe('Payment to MBNA Mastercard');
+  });
+});
