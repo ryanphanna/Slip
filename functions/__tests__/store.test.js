@@ -1,15 +1,18 @@
 const { createFakeFirestore } = require('../test-helpers/fake-firestore');
 
 let fake;
-jest.mock('firebase-admin', () => ({ firestore: jest.fn() }));
+jest.mock('firebase-admin', () => ({ firestore: jest.fn(), auth: jest.fn() }));
 
 const admin = require('firebase-admin');
+const { clearOwnerUidCache } = require('../lib/owner-uid');
 const { saveReceipt, saveProcessingFailure, findDuplicate, findPossibleDuplicate, isMessageProcessed, checkRateLimit } = require('../lib/store');
 
 beforeEach(() => {
   fake = createFakeFirestore();
   admin.firestore.mockReturnValue(fake.db);
   admin.firestore.FieldValue = fake.db.FieldValue;
+  admin.auth.mockReset();
+  clearOwnerUidCache();
 });
 
 describe('saveReceipt', () => {
@@ -27,6 +30,51 @@ describe('saveReceipt', () => {
     const doc = await fake.db.collection('receipts').doc(id).get();
     expect(doc.data().merchantKey).toBeNull();
     expect(doc.data().messageSid).toBeNull();
+  });
+});
+
+describe('saveReceipt owner account (RYN-890)', () => {
+  const PHONE = '+14165551234';
+  const users = (byPhone) => {
+    const getUserByPhoneNumber = jest.fn(async (phone) => {
+      if (!byPhone[phone]) throw new Error('auth/user-not-found');
+      return { uid: byPhone[phone] };
+    });
+    admin.auth.mockReturnValue({ getUserByPhoneNumber });
+    return getUserByPhoneNumber;
+  };
+  const saved = async (id) => (await fake.db.collection('receipts').doc(id).get()).data();
+
+  it('saves the phone\'s account as ownerUid, looking it up once', async () => {
+    const lookup = users({ [PHONE]: 'uid-1' });
+    const first = await saveReceipt({ total: 1 }, PHONE, 'sid-a');
+    const second = await saveReceipt({ total: 2 }, PHONE, 'sid-b');
+    expect((await saved(first)).ownerUid).toBe('uid-1');
+    expect((await saved(second)).ownerUid).toBe('uid-1');
+    expect(lookup).toHaveBeenCalledTimes(1);
+  });
+
+  it('leaves ownerUid off when the phone has no account, and looks again next time', async () => {
+    const lookup = users({});
+    const id = await saveReceipt({ total: 1 }, PHONE, 'sid-a');
+    expect(await saved(id)).not.toHaveProperty('ownerUid');
+    users({ [PHONE]: 'uid-late' });
+    const later = await saveReceipt({ total: 1 }, PHONE, 'sid-b');
+    expect((await saved(later)).ownerUid).toBe('uid-late');
+    expect(lookup).toHaveBeenCalledTimes(1);
+  });
+
+  it('still saves when the account lookup throws outright', async () => {
+    admin.auth.mockImplementation(() => { throw new Error('no auth'); });
+    const id = await saveReceipt({ total: 1 }, PHONE, 'sid-a');
+    expect(await saved(id)).not.toHaveProperty('ownerUid');
+  });
+
+  it('keeps an ownerUid the caller already knows without a lookup', async () => {
+    const lookup = users({ [PHONE]: 'uid-1' });
+    const id = await saveReceipt({ total: 1 }, PHONE, 'sid-a', [], { ownerUid: 'uid-signed-in' });
+    expect((await saved(id)).ownerUid).toBe('uid-signed-in');
+    expect(lookup).not.toHaveBeenCalled();
   });
 });
 

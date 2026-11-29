@@ -10,6 +10,10 @@ if (!admin.firestore) {
   admin.firestore.FieldValue = FieldValue;
   admin.firestore.Timestamp = Timestamp;
 }
+if (!admin.auth) {
+  // Lazy, as in index.js: scripts that look up accounts (replay, owner backfill) need it.
+  admin.auth = (...args) => require('firebase-admin/auth').getAuth(...args);
+}
 if (!admin.storage) {
   const { getStorage } = require('firebase-admin/storage');
   admin.storage = getStorage;

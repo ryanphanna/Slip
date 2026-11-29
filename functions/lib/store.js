@@ -1,6 +1,7 @@
 const admin = require('firebase-admin');
 const config = require('./config');
 const { merchantKey } = require('./merchant-key');
+const { ownerUidFor } = require('./owner-uid');
 
 function countRecentReceipts(snapshotDocs, from, oneHourAgo, limit) {
   let recentCount = 0;
@@ -122,8 +123,12 @@ function receiptRecord(receipt, from, messageSid, imagePaths = [], extra = {}) {
   };
 }
 
+// Texted and imported receipts get the phone's account as ownerUid, like the
+// web paths (retry, Target import) that know it from the sign-in (RYN-890).
 async function saveReceipt(receipt, from, messageSid, imagePaths = [], extra = {}) {
-  const doc = await admin.firestore().collection('receipts').add(receiptRecord(receipt, from, messageSid, imagePaths, extra));
+  const ownerUid = extra.ownerUid || await ownerUidFor(from);
+  const record = receiptRecord(receipt, from, messageSid, imagePaths, { ...extra, ...(ownerUid ? { ownerUid } : {}) });
+  const doc = await admin.firestore().collection('receipts').add(record);
   return doc.id;
 }
 

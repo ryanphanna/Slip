@@ -90,10 +90,8 @@ describe('replay processMessage', () => {
     saveImages.mockResolvedValue(['receipts-temporary/SM1/0.jpg']);
   });
 
-  it('reads through the shared pipeline and saves with check marks and the owner account', async () => {
+  it('reads through the shared pipeline and saves with check marks (saveReceipt adds the owner)', async () => {
     readPhotoReceipt.mockResolvedValue({ receipt: RECEIPT, duplicateId: null, flags: { dateNeedsCheck: true } });
-    mockGetUserByPhoneNumber.mockResolvedValue({ uid: 'uid-1' });
-
     const result = await processMessage(client, msg, { notify: false });
 
     expect(result.status).toBe('processed');
@@ -103,16 +101,7 @@ describe('replay processMessage', () => {
       { messageSid: 'SM1', receivedAt: new Date(msg.dateCreated) },
     );
     expect(saveImages).toHaveBeenCalledWith(expect.any(Array), 'SM1', RECEIPT, { flagged: false });
-    expect(saveReceipt).toHaveBeenCalledWith(RECEIPT, msg.from, 'SM1', ['receipts-temporary/SM1/0.jpg'], { dateNeedsCheck: true, ownerUid: 'uid-1' });
-  });
-
-  it('saves without an owner when the phone has no account', async () => {
-    readPhotoReceipt.mockResolvedValue({ receipt: RECEIPT, duplicateId: null, flags: {} });
-    mockGetUserByPhoneNumber.mockRejectedValue(new Error('auth/user-not-found'));
-
-    await processMessage(client, { ...msg, from: '+14165559999' }, { notify: false });
-
-    expect(saveReceipt).toHaveBeenCalledWith(RECEIPT, '+14165559999', 'SM1', expect.any(Array), {});
+    expect(saveReceipt).toHaveBeenCalledWith(RECEIPT, msg.from, 'SM1', ['receipts-temporary/SM1/0.jpg'], { dateNeedsCheck: true });
   });
 
   it('skips a duplicate without saving', async () => {

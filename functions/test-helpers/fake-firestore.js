@@ -85,6 +85,7 @@ class FakeCollection {
   where(...args) { return new FakeQuery(this, this._docs).where(...args); }
   orderBy(...args) { return new FakeQuery(this, this._docs).orderBy(...args); }
   limit(...args) { return new FakeQuery(this, this._docs).limit(...args); }
+  get() { return new FakeQuery(this, this._docs).get(); }
   doc(id) {
     if (id == null) id = `auto-${this.store.__nextId = (this.store.__nextId || 0) + 1}`;
     const map = this.store[this.name];
@@ -142,6 +143,14 @@ function createFakeFirestore() {
     }));
     txChain = run.catch(() => {});
     return run;
+  };
+  // Batched writes apply on commit.
+  db.batch = () => {
+    const writes = [];
+    return {
+      set: (ref, data, opts) => { writes.push(() => ref.set(data, opts)); },
+      commit: async () => { for (const write of writes) await write(); },
+    };
   };
   db.FieldValue = { serverTimestamp: () => SERVER_TIMESTAMP_SENTINEL, delete: () => DELETE_SENTINEL };
   db.Timestamp = { fromMillis: (ms) => makeTimestamp(new Date(ms)) };

@@ -78,17 +78,6 @@ function buildSummaryLine({ merchant, total, category }) {
   return `${safeMerchant} — ${safeTotal} (${category || 'Other'})`;
 }
 
-// The Firebase Auth account for a sender's phone, so a replayed receipt is
-// owned like one saved from the web app. Null when there is none or the
-// lookup fails; looked up once per sender.
-const ownerUids = new Map();
-async function ownerUidFor(phone) {
-  if (!ownerUids.has(phone)) {
-    ownerUids.set(phone, admin.auth().getUserByPhoneNumber(phone).then((user) => user.uid).catch(() => null));
-  }
-  return ownerUids.get(phone);
-}
-
 async function processMessage(client, msg, { notify }) {
   const existing = await admin.firestore()
     .collection('receipts')
@@ -115,8 +104,8 @@ async function processMessage(client, msg, { notify }) {
   }
 
   const imagePaths = await saveImages(images, msg.sid, receipt, { flagged: Boolean(flags.dateCorrectedFrom) });
-  const ownerUid = await ownerUidFor(msg.from);
-  await saveReceipt(receipt, msg.from, msg.sid, imagePaths, { ...flags, ...(ownerUid ? { ownerUid } : {}) });
+  // saveReceipt adds the sender's account as ownerUid (RYN-890).
+  await saveReceipt(receipt, msg.from, msg.sid, imagePaths, flags);
 
   if (notify) {
     const prefix = receipt.type === 'refund' ? 'Saved Refund' : 'Saved';
