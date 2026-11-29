@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 const twilio = require('twilio');
+const { checkWebhookHealth } = require('../lib/webhook-health');
 
 function requireEnv(name) {
   const value = process.env[name];
@@ -15,12 +16,7 @@ async function main() {
   const since = Date.now() - minutes * 60 * 1000;
 
   const client = twilio(accountSid, authToken);
-  const messages = await client.messages.list({ limit: 50 });
-  const recent11200 = messages.filter(message =>
-    message.direction === 'inbound' &&
-    message.errorCode === 11200 &&
-    new Date(message.dateCreated).getTime() >= since
-  );
+  const recent11200 = await checkWebhookHealth(client, { sinceMs: since });
 
   console.log(JSON.stringify({
     windowMinutes: minutes,

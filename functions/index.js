@@ -33,6 +33,8 @@ const { summarizeRuntimeHealth } = require('./lib/runtime-health');
 const webApi = require('./lib/web-api');
 const { handleMcp } = require('./lib/mcp');
 const { purgeOldFailures } = require('./lib/retention');
+const { runHealthAlert } = require('./lib/health-alert');
+const { checkWebhookHealth } = require('./lib/webhook-health');
 const config = require('./lib/config');
 
 const oops = () => config.ERROR_OPENERS[Math.floor(Math.random() * config.ERROR_OPENERS.length)];
@@ -348,6 +350,28 @@ exports.purgeOldFailures = onSchedule(
       logger.info('Failure retention run', counts);
     } catch (error) {
       logger.error('Failure retention run failed', { error: error.message });
+    }
+  }
+);
+
+// Texts the owner (first ALLOWED_PHONES number) when receipt reading looks broken:
+// a failure spike or streak, Gemini key/quota errors, or Twilio webhook errors.
+// Silent when healthy; each problem kind is texted at most once a day.
+exports.healthAlert = onSchedule(
+  { schedule: '0 9,15,21 * * *', timeZone: 'America/Toronto', secrets: [...SCHEDULED_SECRETS, geminiApiKey] },
+  async () => {
+    try {
+      const twilioClient = require('twilio')(twilioAccountSid.value(), twilioAuthToken.value());
+      const result = await runHealthAlert({
+        phone: parseAllowedPhones()[0],
+        sendSms,
+        listWebhookFailures: (sinceMs) => checkWebhookHealth(twilioClient, { sinceMs }),
+        geminiKeyMissing: !summarizeRuntimeHealth({ geminiApiKey }).hasGeminiApiKey,
+        logger,
+      });
+      logger.info('Health check run', result);
+    } catch (error) {
+      logger.error('Health check run failed', { error: error.message });
     }
   }
 );
