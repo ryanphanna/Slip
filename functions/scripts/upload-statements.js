@@ -34,7 +34,8 @@ const {
   classify, alreadyInSlip, matchToReceipts, assignKeys, planEntries, statementField,
 } = require('../lib/statement-import');
 
-const TOKEN_ID = 'statement-upload';
+const { STATEMENT_TOKEN_ID: TOKEN_ID, isStatementEntry } = require('../lib/statement-entry');
+
 const args = process.argv.slice(2);
 const option = (name) => (args.includes(name) ? args[args.indexOf(name) + 1] : null);
 const save = args.includes('--save');
@@ -104,7 +105,7 @@ async function main() {
   const keys = assignKeys(transactions, rules);
 
   // Real receipts: not statement entries. Free ones have no charge linked yet.
-  const real = docs.filter((d) => d.importSource?.tokenId !== TOKEN_ID);
+  const real = docs.filter((d) => !isStatementEntry(d));
   const free = real.filter((d) => !d.statement);
   const inSlip = alreadyInSlip(transactions, known);
   const open = transactions.filter((t) => !inSlip.has(t));

@@ -11,7 +11,7 @@ const admin = require('firebase-admin');
 const { parseReceiptFromBase64, parseReceiptFromText } = require('../lib/receipt');
 const {
   cleanPatch, requireAuth, EDITABLE_FIELDS, VISIBLE_FAILURE_STATUSES,
-  listReceipts, getReceipt, updateReceipt, deleteReceipt, listFlaggedReceipts, exportReceipts, EXPORT_MAX_RECEIPTS, listProcessingFailures, listNotifications,
+  listReceipts, getReceipt, updateReceipt, deleteReceipt, listFlaggedReceipts, listStatementCharges, exportReceipts, EXPORT_MAX_RECEIPTS, listProcessingFailures, listNotifications,
   listItems, updateItem,
   getUserSettings, updateUserSettings,
 } = require('../lib/web-api');
@@ -292,6 +292,22 @@ describe('check marks and explanations (CIV-1194)', () => {
     expect(receipts.slice(0, 2).map((r) => r.id)).toEqual(['statement', 'items']);
     expect(receipts).toHaveLength(32);
     for (const id of ['clean', 'cleared', 'theirs']) expect(receipts.map((r) => r.id)).not.toContain(id);
+  });
+});
+
+describe('listStatementCharges (RYN-868)', () => {
+  const statement = { account: 'Amex', date: '2026-11-02', amount: 12.5, description: 'LOBLAWS' };
+  const entry = { from: '+14165551234', statement, importSource: { client: 'statement', tokenId: 'statement-upload' } };
+
+  it('lists the caller\'s statement-only spending, newest date first, leaving out receipts, transfers and income', async () => {
+    seed('receipts', 'old', { ...entry, date: '2026-01-05', category: 'Grocery' });
+    seed('receipts', 'new', { ...entry, date: '2026-11-02', category: 'Home', subCategory: 'Rent' });
+    seed('receipts', 'transfer', { ...entry, date: '2026-11-03', category: 'Transfer' });
+    seed('receipts', 'income', { ...entry, date: '2026-11-04', category: 'income' });
+    seed('receipts', 'matched', { from: '+14165551234', date: '2026-11-05', category: 'Grocery', statement, imagePaths: ['a.jpg'] });
+    seed('receipts', 'theirs', { ...entry, from: '+14165559999', date: '2026-11-06', category: 'Grocery' });
+    const { receipts } = await listStatementCharges({ ...AUTH, data: {} });
+    expect(receipts.map((r) => r.id)).toEqual(['new', 'old']);
   });
 });
 

@@ -103,6 +103,17 @@ function Inbox({ user }) {
   }
   useEffect(() => { load(); }, []);
 
+  // Statement-only spending (RYN-868) is a long list, so it loads only when
+  // its filter is picked; saves and deletes then update it in place.
+  const [statementCharges, setStatementCharges] = useState(null);
+  const [statementError, setStatementError] = useState('');
+  useEffect(() => {
+    if (filters.show !== 'statement' || statementCharges) return;
+    call('listStatementCharges')
+      .then((result) => { setStatementCharges(result.receipts || []); setStatementError(''); })
+      .catch((err) => setStatementError(err.message || 'Could not load statement charges.'));
+  }, [filters.show, statementCharges]);
+
   const categories = [...new Set([...CATEGORIES, ...receipts.map((receipt) => receipt.category).filter(Boolean)])].sort();
   const ready = !loading && !error;
 
@@ -122,7 +133,7 @@ function Inbox({ user }) {
   // Opens a receipt that may not be loaded yet, such as the earlier receipt of
   // a possible duplicate. Resolves false when it can't be found.
   async function openReceipt(id) {
-    const loaded = receipts.find((receipt) => receipt.id === id) || flaggedReceipts.find((receipt) => receipt.id === id);
+    const loaded = [...receipts, ...flaggedReceipts, ...(statementCharges || [])].find((receipt) => receipt.id === id);
     if (loaded) { setSelected(loaded); return true; }
     try { setSelected(await call('getReceipt', { id })); return true; }
     catch { return false; }
@@ -137,6 +148,7 @@ function Inbox({ user }) {
   function receiptSaved(updated) {
     setReceipts((all) => all.map((r) => r.id === updated.id ? { ...r, ...updated } : r));
     setFlaggedReceipts((all) => all.map((r) => r.id === updated.id ? { ...r, ...updated } : r).filter(isFlagged));
+    setStatementCharges((all) => all && all.map((r) => r.id === updated.id ? { ...r, ...updated } : r));
     setSelected((current) => ({ ...current, ...updated }));
     setRecapVersion((version) => version + 1);
   }
@@ -145,6 +157,7 @@ function Inbox({ user }) {
   function receiptDeleted(id) {
     setReceipts((all) => all.filter((r) => r.id !== id));
     setFlaggedReceipts((all) => all.filter((r) => r.id !== id));
+    setStatementCharges((all) => all && all.filter((r) => r.id !== id));
     setSelected(null);
     setRecapVersion((version) => version + 1);
   }
@@ -168,6 +181,8 @@ function Inbox({ user }) {
     {ready && view === 'receipts' && <ReceiptsView
       receipts={receipts}
       flaggedReceipts={flaggedReceipts}
+      statementCharges={statementCharges}
+      statementError={statementError}
       categories={categories}
       search={search}
       sortOrder={sortOrder}

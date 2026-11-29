@@ -12,6 +12,7 @@ const { validateImport } = require('./import-schema');
 const { VALID_CATEGORIES } = require('./categories');
 const { statementWords, receiptWords, sharesStatementWord } = require('./store-match');
 const { round2 } = require('./money');
+const { isStatementEntry } = require('./statement-entry');
 
 const sha = (value) => crypto.createHash('sha256').update(value).digest('hex');
 const close = (a, b) => Math.abs(a - b) < 0.005;
@@ -427,7 +428,7 @@ function planEntries(transactions, { docs = [], matches = [], unclear = [], rule
   const taken = new Set([...matches, ...unclear].map((m) => m.transaction));
   const keyOf = keys || assignKeys(transactions, rules);
   const learned = learnNames([
-    ...docs.filter((d) => d.statement && d.importSource?.tokenId !== 'statement-upload')
+    ...docs.filter((d) => d.statement && !isStatementEntry(d))
       .map((d) => ({ description: d.statement.description, merchant: d.merchant })),
     ...matches.map((m) => ({ description: lineText(m.transaction), merchant: m.receipt.merchant })),
   ]);

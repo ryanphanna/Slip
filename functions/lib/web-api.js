@@ -10,6 +10,8 @@ const { pointsFromDocs } = require('./loyalty');
 const { removeReceipt } = require('./receipt-delete');
 const { invalidArgument } = require('./errors');
 const { merchantKey } = require('./merchant-key');
+const { isStatementEntry } = require('./statement-entry');
+const { isSpending } = require('./categories');
 
 const EXPLANATION_MAX_LENGTH = 300;
 // Most receipts one CSV export returns (RYN-864); the web app says when it was cut short.
@@ -204,6 +206,19 @@ async function listFlaggedReceipts(request) {
   return { receipts };
 }
 
+// Spending saved from statements with no receipt behind it, for the "From
+// statements, no receipt" filter (RYN-868): purchases never photographed,
+// plus rent and bills. Transfers and income are left out. All of them, like
+// the Flagged list, so the list and its count are complete.
+async function listStatementCharges(request) {
+  const { phone } = requireAuth(request);
+  const snapshots = await loadAllReceipts(phone);
+  const receipts = snapshots.map(serializeDoc).filter((doc) => isStatementEntry(doc) && isSpending(doc))
+    .sort((a, b) => (b.date || '').localeCompare(a.date || '')
+      || (b.createdAt?.toMillis?.() || 0) - (a.createdAt?.toMillis?.() || 0));
+  return { receipts };
+}
+
 // Every receipt on the account, for the web CSV export (RYN-864). The web app
 // applies the list's current search and filters, so "matching" means the
 // same thing as on screen. Capped; `truncated` says when there were more.
@@ -290,6 +305,7 @@ module.exports = {
   updateReceipt,
   deleteReceipt,
   listFlaggedReceipts,
+  listStatementCharges,
   exportReceipts,
   EXPORT_MAX_RECEIPTS,
   getReceiptImageUrls,

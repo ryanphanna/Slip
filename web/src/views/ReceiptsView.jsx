@@ -24,10 +24,14 @@ export function filterReceipts(receipts, search, filters, sortOrder) {
     });
 }
 
-export default function ReceiptsView({ receipts, flaggedReceipts = [], categories, search, sortOrder, onSortChange, showFilters, onToggleFilters, filters, onFiltersChange, hasMore, loadingMore, onLoadMore, onSelect }) {
+export default function ReceiptsView({ receipts, flaggedReceipts = [], statementCharges = null, statementError = '', categories, search, sortOrder, onSortChange, showFilters, onToggleFilters, filters, onFiltersChange, hasMore, loadingMore, onLoadMore, onSelect }) {
   // Flagged comes from its own complete list, not the pages loaded so far.
+  // So do statement charges with no receipt (RYN-868).
   const flaggedOnly = filters.show === 'flagged';
-  const filtered = filterReceipts(flaggedOnly ? flaggedReceipts : receipts, search, filters, sortOrder);
+  const statementOnly = filters.show === 'statement';
+  const fullList = flaggedOnly || statementOnly;
+  const source = flaggedOnly ? flaggedReceipts : statementOnly ? (statementCharges || []) : receipts;
+  const filtered = filterReceipts(source, search, filters, sortOrder);
   const setFilter = (field, value) => onFiltersChange((current) => ({ ...current, [field]: value }));
   const [exportStatus, setExportStatus] = useState('');
 
@@ -36,7 +40,8 @@ export default function ReceiptsView({ receipts, flaggedReceipts = [], categorie
   async function exportCsv() {
     setExportStatus('Preparing CSV…');
     try {
-      const { receipts: all = [], truncated } = await call('exportReceipts');
+      // The statement list is already complete, so it exports as shown.
+      const { receipts: all = [], truncated } = statementOnly ? { receipts: statementCharges || [] } : await call('exportReceipts');
       const rows = filterReceipts(flaggedOnly ? all.filter(isFlagged) : all, search, filters, sortOrder);
       const blob = new Blob([receiptsCsv(rows, isFlagged)], { type: 'text/csv;charset=utf-8' });
       const url = URL.createObjectURL(blob);
@@ -55,7 +60,7 @@ export default function ReceiptsView({ receipts, flaggedReceipts = [], categorie
   return <>
     <section className="toolbar">
       {exportStatus && <span className="status">{exportStatus}</span>}
-      <button className="toolbar-link" disabled={exportStatus === 'Preparing CSV…'} onClick={exportCsv}>Export CSV</button>
+      <button className="toolbar-link" disabled={exportStatus === 'Preparing CSV…' || (statementOnly && !statementCharges)} onClick={exportCsv}>Export CSV</button>
       <label className="sort-control">Sort<select aria-label="Sort receipts" value={sortOrder} onChange={(e) => onSortChange(e.target.value)}>
         <option value="newest">Newest</option>
         <option value="oldest">Oldest</option>
@@ -66,6 +71,7 @@ export default function ReceiptsView({ receipts, flaggedReceipts = [], categorie
       <label>Show<select value={filters.show} onChange={(e) => setFilter('show', e.target.value)}>
         <option value="">All receipts</option>
         <option value="flagged">Flagged ({flaggedReceipts.length})</option>
+        <option value="statement">From statements, no receipt{statementCharges ? ` (${statementCharges.length})` : ''}</option>
       </select></label>
       <label>Category<select value={filters.category} onChange={(e) => setFilter('category', e.target.value)}>
         <option value="">All categories</option>
@@ -81,14 +87,22 @@ export default function ReceiptsView({ receipts, flaggedReceipts = [], categorie
       <h2>Nothing flagged.</h2>
       <p>Receipts that need a second look will show here.</p>
     </div>}
-    {filtered.length === 0 && !flaggedOnly && <div className="empty">
+    {statementOnly && statementError && <p className="error">{statementError}</p>}
+    {statementOnly && !statementCharges && !statementError && <p className="empty">Loading…</p>}
+    {filtered.length === 0 && statementOnly && statementCharges && <div className="empty">
+      <h2>No statement charges here.</h2>
+      <p>Card and bank charges with no receipt show here after a statement import.</p>
+    </div>}
+    {filtered.length === 0 && !fullList && <div className="empty">
       <h2>No receipts here yet.</h2>
       <p>Text a receipt photo to Slip and it will appear in this inbox.</p>
     </div>}
     <div className="receipt-list">{filtered.map((receipt) => <ReceiptRow key={receipt.id} receipt={receipt} onSelect={onSelect} />)}</div>
     <div className="list-footer">
-      <span className="count">{flaggedOnly ? `${countLabel(filtered.length, 'flagged receipt')}` : `${countLabel(filtered.length, 'receipt')} loaded`}</span>
-      {hasMore && !flaggedOnly && <button className="load-more" disabled={loadingMore} onClick={onLoadMore}>{loadingMore ? 'Loading…' : 'Load more'}</button>}
+      <span className="count">{flaggedOnly ? `${countLabel(filtered.length, 'flagged receipt')}`
+        : statementOnly ? countLabel(filtered.length, 'charge') + ' with no receipt'
+        : `${countLabel(filtered.length, 'receipt')} loaded`}</span>
+      {hasMore && !fullList && <button className="load-more" disabled={loadingMore} onClick={onLoadMore}>{loadingMore ? 'Loading…' : 'Load more'}</button>}
     </div>
   </>;
 }

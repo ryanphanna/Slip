@@ -273,6 +273,7 @@ exports.getReceipt = callable(webApi.getReceipt);
 exports.updateReceipt = callable(webApi.updateReceipt);
 exports.deleteReceipt = callable(webApi.deleteReceipt);
 exports.listFlaggedReceipts = callable(webApi.listFlaggedReceipts);
+exports.listStatementCharges = callable(webApi.listStatementCharges);
 exports.exportReceipts = callable(webApi.exportReceipts);
 exports.getReceiptImageUrls = callable(webApi.getReceiptImageUrls);
 exports.listProcessingFailures = callable(webApi.listProcessingFailures);
