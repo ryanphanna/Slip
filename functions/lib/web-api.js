@@ -11,6 +11,7 @@ const { removeReceipt } = require('./receipt-delete');
 const { invalidArgument } = require('./errors');
 const { merchantKey } = require('./merchant-key');
 const { isStatementEntry } = require('./statement-entry');
+const { explanationNote } = require('./explanations');
 const { isSpending } = require('./categories');
 
 const EXPLANATION_MAX_LENGTH = 300;
@@ -112,8 +113,9 @@ async function updateReceipt(request) {
   next.merchantKey = merchantKey(next.merchant);
   const { FieldValue, Timestamp } = admin.firestore;
   // Saving an explanation leaves the marks alone; only clearing removes them.
+  // The note keeps the marks it answers (lib/explanations).
   const notes = explanation === undefined ? {}
-    : { explanation: explanation === null ? null : { text: explanation, at: Timestamp.fromMillis(Date.now()) } };
+    : { explanation: explanationNote(snapshot.data(), explanation, Timestamp.fromMillis(Date.now())) };
   const deletes = Object.fromEntries(cleared.map((field) => [field, FieldValue.delete()]));
   const writtenNotes = notes.explanation === null ? { explanation: FieldValue.delete() } : notes;
   await ref.set({ ...next, ...writtenNotes, ...deletes, editedAt: FieldValue.serverTimestamp() }, { merge: true });

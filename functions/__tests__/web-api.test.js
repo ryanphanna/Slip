@@ -256,6 +256,15 @@ describe('check marks and explanations (CIV-1194)', () => {
     for (const field of MARKS) expect(stored[field]).toEqual(flagged[field]);
   });
 
+  it('saves the marks the explanation answers with it (RYN-868)', async () => {
+    seed('receipts', 'r1', { ...flagged, possibleDuplicate: undefined, possibleDuplicateOf: undefined, currencyNeedsCheck: undefined, itemsNeedCheck: undefined, totalsNeedCheck: undefined });
+    const result = await run({ explanation: 'same purchase' });
+    const expected = ['dateNeedsCheck', 'statementReview: Might be this receipt (charge 2026-06-21 51.13 LAMAISONSIMONS on Amex)'];
+    expect(fake.store.receipts.get('r1').explanation.marks).toEqual(expected);
+    expect(result.explanation.marks).toEqual(expected);
+    expect(fake.store.receipts.get('r1').statementReview).toEqual(flagged.statementReview);
+  });
+
   it('accepts 300 characters and rejects 301 or a non-text explanation', async () => {
     seed('receipts', 'r1', flagged);
     await run({ explanation: 'x'.repeat(300) });
