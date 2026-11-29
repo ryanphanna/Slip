@@ -76,7 +76,7 @@ async function reparse(docId) {
   const marks = Object.keys(flags);
   if (marks.length > 0) console.log(`[${docId}] Marked for checking: ${marks.join(', ')}`);
 
-  if (changes.length === 0 && marks.length === 0) {
+  if (changes.length === 0) {
     console.log(`[${docId}] No changes — parse result identical to stored data.`);
     return;
   }
