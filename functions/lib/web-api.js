@@ -17,6 +17,8 @@ const EDITABLE_FIELDS = new Set([
   'loyaltyPointsBalance', 'items',
 ]);
 const EXPLANATION_MAX_LENGTH = 300;
+// Most receipts one CSV export returns (RYN-864); the web app says when it was cut short.
+const EXPORT_MAX_RECEIPTS = 5000;
 const VISIBLE_FAILURE_STATUSES = new Set(['failed', 'pending', '', 'resolved', 'duplicate', 'retrying']);
 
 function requireAuth(request) {
@@ -237,6 +239,20 @@ async function listFlaggedReceipts(request) {
     .sort((a, b) => (b.date || '').localeCompare(a.date || '')
       || (b.createdAt?.toMillis?.() || 0) - (a.createdAt?.toMillis?.() || 0));
   return { receipts };
+}
+
+// Every receipt on the account, for the web CSV export (RYN-864). The web app
+// applies the list's current search and filters, so "matching" means the
+// same thing as on screen. Capped; `truncated` says when there were more.
+async function exportReceipts(request) {
+  const { phone } = requireAuth(request);
+  const snapshot = await admin.firestore().collection('receipts')
+    .where('from', '==', phone)
+    .orderBy('createdAt', 'desc')
+    .limit(EXPORT_MAX_RECEIPTS + 1)
+    .get();
+  const docs = snapshot.docs.slice(0, EXPORT_MAX_RECEIPTS);
+  return { receipts: docs.map(serializeDoc), truncated: snapshot.docs.length > EXPORT_MAX_RECEIPTS };
 }
 
 // Loyalty points per program for the web Points page (CIV-1130).
@@ -575,6 +591,8 @@ module.exports = {
   getReceipt,
   updateReceipt,
   listFlaggedReceipts,
+  exportReceipts,
+  EXPORT_MAX_RECEIPTS,
   getReceiptImageUrls,
   listProcessingFailures,
   listNotifications,

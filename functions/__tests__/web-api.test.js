@@ -10,7 +10,7 @@ const admin = require('firebase-admin');
 const { parseReceiptFromBase64, parseReceiptFromText } = require('../lib/receipt');
 const {
   cleanPatch, requireAuth, EDITABLE_FIELDS, VISIBLE_FAILURE_STATUSES,
-  listReceipts, getReceipt, updateReceipt, listFlaggedReceipts, listProcessingFailures, listNotifications,
+  listReceipts, getReceipt, updateReceipt, listFlaggedReceipts, exportReceipts, EXPORT_MAX_RECEIPTS, listProcessingFailures, listNotifications,
   retryProcessing, importTargetReceipts, listItems, updateItem,
   getUserSettings, updateUserSettings,
 } = require('../lib/web-api');
@@ -285,6 +285,24 @@ describe('check marks and explanations (CIV-1194)', () => {
     expect(receipts.slice(0, 2).map((r) => r.id)).toEqual(['statement', 'items']);
     expect(receipts).toHaveLength(32);
     for (const id of ['clean', 'cleared', 'theirs']) expect(receipts.map((r) => r.id)).not.toContain(id);
+  });
+});
+
+describe('exportReceipts (RYN-864)', () => {
+  it('returns only the caller\'s receipts, newest first', async () => {
+    seed('receipts', 'old', { from: '+14165551234', merchant: 'A', createdAt: fake.db.Timestamp.fromMillis(1) });
+    seed('receipts', 'new', { from: '+14165551234', merchant: 'B', category: 'Transfer', createdAt: fake.db.Timestamp.fromMillis(2) });
+    seed('receipts', 'theirs', { from: '+14165559999', merchant: 'C', createdAt: fake.db.Timestamp.fromMillis(3) });
+    const result = await exportReceipts({ ...AUTH, data: {} });
+    expect(result.receipts.map((r) => r.id)).toEqual(['new', 'old']);
+    expect(result.truncated).toBe(false);
+  });
+
+  it('caps the export and says it was cut short', async () => {
+    for (let i = 0; i <= EXPORT_MAX_RECEIPTS; i++) seed('receipts', `r${i}`, { from: '+14165551234', createdAt: fake.db.Timestamp.fromMillis(i) });
+    const result = await exportReceipts({ ...AUTH, data: {} });
+    expect(result.receipts).toHaveLength(EXPORT_MAX_RECEIPTS);
+    expect(result.truncated).toBe(true);
   });
 });
 

@@ -1,5 +1,8 @@
+import { useState } from 'react';
 import ReceiptRow from '../components/ReceiptRow.jsx';
-import { countLabel } from '../format.js';
+import { receiptsCsv } from '../csv.js';
+import { call } from '../firebase.js';
+import { countLabel, isFlagged } from '../format.js';
 
 export const EMPTY_FILTERS = { show: '', category: '', startDate: '', endDate: '', minAmount: '', maxAmount: '' };
 
@@ -26,8 +29,33 @@ export default function ReceiptsView({ receipts, flaggedReceipts = [], categorie
   const flaggedOnly = filters.show === 'flagged';
   const filtered = filterReceipts(flaggedOnly ? flaggedReceipts : receipts, search, filters, sortOrder);
   const setFilter = (field, value) => onFiltersChange((current) => ({ ...current, [field]: value }));
+  const [exportStatus, setExportStatus] = useState('');
+
+  // Every receipt matching the current search and filters, not only the
+  // pages loaded so far, so the export comes from the server (RYN-864).
+  async function exportCsv() {
+    setExportStatus('Preparing CSV…');
+    try {
+      const { receipts: all = [], truncated } = await call('exportReceipts');
+      const rows = filterReceipts(flaggedOnly ? all.filter(isFlagged) : all, search, filters, sortOrder);
+      const blob = new Blob([receiptsCsv(rows, isFlagged)], { type: 'text/csv;charset=utf-8' });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = `slip-receipts-${new Date().toISOString().slice(0, 10)}.csv`;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+      const count = countLabel(rows.length, 'receipt');
+      setExportStatus(truncated ? `Exported ${count} from your ${all.length} newest receipts.` : `Exported ${count}.`);
+    } catch (error) { setExportStatus(error.message || 'Could not export receipts.'); }
+  }
+
   return <>
     <section className="toolbar">
+      {exportStatus && <span className="status">{exportStatus}</span>}
+      <button className="toolbar-link" disabled={exportStatus === 'Preparing CSV…'} onClick={exportCsv}>Export CSV</button>
       <label className="sort-control">Sort<select aria-label="Sort receipts" value={sortOrder} onChange={(e) => onSortChange(e.target.value)}>
         <option value="newest">Newest</option>
         <option value="oldest">Oldest</option>
