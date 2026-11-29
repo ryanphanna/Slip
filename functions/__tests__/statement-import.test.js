@@ -1,5 +1,5 @@
 const {
-  REASONS, ruleProblems, findRule, classify, alreadyInSlip, matchToReceipts, cleanName, learnNames, assignKeys, planEntries,
+  REASONS, MEDALLION_RENT_MIN, ruleProblems, findRule, classify, alreadyInSlip, matchToReceipts, cleanName, learnNames, assignKeys, planEntries,
 } = require('../lib/statement-import');
 
 // Made-up statement lines and receipts only.
@@ -68,7 +68,19 @@ describe('classify', () => {
     const send = tx({ description: 'INTERAC E-TRANSFER SEND PRETEND PERSON', kind: 'etransfer-person', amount: 945 });
     expect(classify(send, RENT_RULES)).toBe('rent');
     expect(classify({ ...send, amount: 900 }, RENT_RULES)).toBe('transfer');
-    expect(classify(tx({ description: 'MEDALLION-PRETEND', kind: 'unknown', amount: 50 }), RENT_RULES)).toBe('rent');
+    expect(classify(tx({ description: 'MEDALLION-PRETEND', kind: 'unknown', amount: 1500 }), RENT_RULES)).toBe('rent');
+  });
+
+  test('a small Medallion charge is laundry, not rent, even with a saved rent rule', () => {
+    const topUp = tx({ account: 'Pretend Chequing', description: 'MEDALLION-PRETEND', kind: 'rent', amount: 40 });
+    expect(findRule(topUp, RENT_RULES)).toBeNull();
+    expect(classify(topUp, RENT_RULES)).toBe('spend');
+    expect(classify(topUp)).toBe('spend');
+    expect(classify({ ...topUp, amount: MEDALLION_RENT_MIN }, RENT_RULES)).toBe('rent');
+    expect(classify({ ...topUp, amount: MEDALLION_RENT_MIN - 0.01 }, RENT_RULES)).toBe('spend');
+    // A rule that isn't about rent still applies.
+    const laundryRule = { pattern: 'MEDALLION', maxAmount: 99, merchant: 'Building Laundry', category: 'Home', subCategory: 'Laundry' };
+    expect(findRule(topUp, [RENT_RULES[0], laundryRule])).toBe(laundryRule);
   });
 
   test('a rule without a bucket keeps the kind', () => {
@@ -309,6 +321,15 @@ describe('planEntries', () => {
     expect(skipped.unknown).toBe(1);
     const statement = entries.find((e) => e.transaction === rent).statement;
     expect(statement).toEqual({ account: 'Pretend Chequing', date: '2025-03-10', amount: 1500, description: 'MEDALLION-PRETEND' });
+  });
+
+  test('a small Medallion charge files as Home: Laundry, the rent payment as Rent', () => {
+    const topUp = tx({ account: 'Pretend Chequing', description: 'MEDALLION-PRETEND', amount: 40, kind: 'rent' });
+    const rent = tx({ account: 'Pretend Chequing', description: 'MEDALLION-PRETEND', amount: 1500, kind: 'rent', date: '2025-03-01' });
+    const { entries } = plan([topUp, rent], { rules: RENT_RULES });
+    const by = new Map(entries.map((e) => [e.transaction, e.args]));
+    expect(by.get(topUp)).toMatchObject({ merchant: 'Medallion Laundry', category: 'Home', subCategory: 'Laundry', isSubscription: false, total: 40 });
+    expect(by.get(rent)).toMatchObject({ merchant: 'Rent', category: 'Home', subCategory: 'Rent', isSubscription: true });
   });
 
   test('an e-transfer for the rent amount is rent; a rule sets the name and category', () => {

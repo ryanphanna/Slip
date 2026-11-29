@@ -69,24 +69,39 @@ function ruleProblems(rule) {
   return problems;
 }
 
-// The first rule that fits, or null. Bad rules never fit.
+const SMALL_DEBIT = 100;
+const LARGE_DEPOSIT = 50;
+
+// Rent is paid to Medallion, but so are laundry-card top-ups. A Medallion
+// charge under this amount is laundry, never rent, whatever a saved rule says.
+const MEDALLION_RENT_MIN = SMALL_DEBIT;
+function isMedallionLaundry(t) {
+  return /MEDALLION/i.test(t.description || lineText(t)) && t.amount > 0 && t.amount < MEDALLION_RENT_MIN;
+}
+
+// A rule that files a charge as rent.
+const isRentRule = (rule) => rule && (rule.bucket === 'rent' || /^rent$/i.test(rule.subCategory || ''));
+
+// The first rule that fits, or null. Bad rules never fit, and a rent rule
+// never fits a small Medallion charge.
 function findRule(t, rules = []) {
   const amount = Math.abs(t.amount);
+  const laundry = isMedallionLaundry(t);
   return rules.find((rule) => {
     if (ruleProblems(rule).length) return false;
+    if (laundry && isRentRule(rule)) return false;
     if (rule.minAmount != null && amount < rule.minAmount - 0.005) return false;
     if (rule.maxAmount != null && amount > rule.maxAmount + 0.005) return false;
     return new RegExp(rule.pattern, 'i').test(t.description || '');
   }) || null;
 }
 
-const SMALL_DEBIT = 100;
-const LARGE_DEPOSIT = 50;
-
-// The bucket for a transaction. Saved rules go first.
+// The bucket for a transaction. Saved rules go first; a small Medallion
+// charge is laundry spending, never rent.
 function classify(t, rules = []) {
   const rule = findRule(t, rules);
   if (rule && rule.bucket) return rule.bucket;
+  if (isMedallionLaundry(t)) return 'spend';
   const text = t.description || '';
   if (/RETURNED PAYMENT$|CRA REVENUE/i.test(text)) return 'transfer';
   if (/^REGULAR PURCHASES \d/i.test(text)) return 'cardFees';
@@ -493,6 +508,11 @@ function entryFor(t, bucket, { rule, learned, key }) {
     }
     if (bucket === 'cardFees') [category, subCategory] = ['Other', /interest|regular purchases/i.test(text) ? 'Interest' : 'Card fee'];
     if (/^REGULAR PURCHASES \d/i.test(text)) merchant = 'Interest';
+    if (isMedallionLaundry(t)) {
+      merchant = 'Medallion Laundry';
+      [category, subCategory] = ['Home', 'Laundry'];
+      isSubscription = false;
+    }
   }
   if (rule) {
     if (rule.merchant) merchant = rule.merchant;
@@ -586,6 +606,7 @@ function recategorize(doc, { rules = [], learned = new Map() } = {}) {
 
 module.exports = {
   REASONS,
+  MEDALLION_RENT_MIN,
   reviewCharges,
   freeReceipts,
   markedReceipts,
