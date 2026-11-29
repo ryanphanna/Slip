@@ -1,6 +1,7 @@
 const admin = require('firebase-admin');
 const { DEFAULT_CURRENCY, currencyOf, round2 } = require('./money');
 const { isSpending, isSpendingCategory } = require('./categories');
+const { normalizeMerchant } = require('./validate');
 
 function findLatestReceiptForSender(snapshotDocs, from) {
   for (const doc of snapshotDocs) {
@@ -197,4 +198,37 @@ function dateKey(date) {
   return [date.getFullYear(), String(date.getMonth() + 1).padStart(2, '0'), String(date.getDate()).padStart(2, '0')].join('-');
 }
 
-module.exports = { topMerchants, getMonthlyStats, getLastMonthStats, monthStatsFromDocs, loadAllReceipts, currentMonthDocs, countedDate, dateKey, isMonthKey, shiftMonthKey, monthName, getSpendingStats, getLastReceipt, findLatestReceiptForSender, aggregateSpendingByCategory };
+const SUBSCRIPTION_WINDOW_DAYS = 60;
+
+// Recurring charges sent in the last 60 days, one per store (the latest
+// charge), with the monthly overhead: CAD only, other currencies apart in
+// `overheadByCurrency`. Transfer and Income are never subscriptions.
+function subscriptionsFromDocs(docs, now = new Date()) {
+  const since = now.getTime() - SUBSCRIPTION_WINDOW_DAYS * 24 * 60 * 60 * 1000;
+  const latest = {};
+  for (const data of docs) {
+    if (data.isSubscription !== true || !data.merchant || data.total == null || !isSpending(data)) continue;
+    const createdTime = data.createdAt?.toDate?.() || new Date(0);
+    if (createdTime.getTime() < since) continue;
+    const merchant = normalizeMerchant(data.merchant);
+    const key = merchant.toLowerCase();
+    if (!latest[key] || createdTime > latest[key].lastBilled) {
+      latest[key] = { merchant, amount: data.total, category: data.category, currency: data.currency, lastBilled: createdTime };
+    }
+  }
+  const subscriptions = Object.values(latest).map((s) => ({ ...s, lastBilled: s.lastBilled.toISOString().slice(0, 10) }));
+  const overheadByCurrency = {};
+  for (const s of subscriptions) {
+    const code = currencyOf(s);
+    overheadByCurrency[code] = round2((overheadByCurrency[code] || 0) + s.amount);
+  }
+  const { [DEFAULT_CURRENCY]: cadOverhead = 0, ...otherOverhead } = overheadByCurrency;
+  return {
+    subscriptions,
+    totalMonthlyOverhead: cadOverhead,
+    currency: DEFAULT_CURRENCY,
+    ...(Object.keys(otherOverhead).length ? { overheadByCurrency: otherOverhead } : {}),
+  };
+}
+
+module.exports = { topMerchants, getMonthlyStats, getLastMonthStats, monthStatsFromDocs, loadAllReceipts, currentMonthDocs, countedDate, dateKey, isMonthKey, shiftMonthKey, monthName, getSpendingStats, getLastReceipt, findLatestReceiptForSender, aggregateSpendingByCategory, subscriptionsFromDocs };

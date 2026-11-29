@@ -1,14 +1,20 @@
 #!/usr/bin/env node
 /**
  * Ask questions about your spending in natural language.
- * Usage: node scripts/ask.js "how much did I spend last month?"
+ * Usage: node scripts/ask.js [--from +14165551234] "how much did I spend last month?"
+ *
+ * Answers come from one account's receipts only (--from, or the first
+ * ALLOWED_PHONES number), using the same read tools as the MCP server, so
+ * every number matches the web app, texts and recap.
  */
 const fs = require('fs');
 const path = require('path');
 const { execFileSync } = require('child_process');
 const { GoogleGenerativeAI } = require('@google/generative-ai');
 const { initializeAdminApp } = require('../lib/admin');
-const { TOOL_DECLARATIONS, executeTool } = require('../lib/spending-tools');
+const { READ_TOOLS, runReadTool } = require('../lib/mcp-read-tools');
+const { loadAllReceipts, subscriptionsFromDocs } = require('../lib/query');
+const { parsePhones } = require('../lib/phones');
 
 initializeAdminApp();
 
@@ -40,19 +46,55 @@ function getConfig(name) {
   return process.env[name] || getSecret(name) || '';
 }
 
-async function ask(question) {
+const SUBSCRIPTIONS_TOOL = {
+  name: 'get_subscriptions',
+  description: 'Recurring subscriptions charged in the last 60 days, one per store, with the monthly overhead (CAD; other currencies listed separately).',
+  inputSchema: { type: 'object', properties: {} },
+};
+
+// MCP tools use JSON Schema; Gemini takes a smaller OpenAPI-style subset with
+// upper-case types, so keep only the fields it understands.
+function geminiSchema(schema) {
+  const out = { type: String(schema.type || 'object').toUpperCase() };
+  if (schema.description) out.description = schema.description;
+  if (schema.enum) out.enum = schema.enum;
+  if (schema.properties) {
+    out.properties = Object.fromEntries(Object.entries(schema.properties).map(([key, value]) => [key, geminiSchema(value)]));
+  }
+  if (schema.required) out.required = schema.required;
+  return out;
+}
+
+const TOOLS = [...READ_TOOLS, SUBSCRIPTIONS_TOOL];
+const FUNCTION_DECLARATIONS = TOOLS.map(({ name, description, inputSchema }) => ({ name, description, parameters: geminiSchema(inputSchema) }));
+
+async function runTool(name, from, args) {
+  if (name === SUBSCRIPTIONS_TOOL.name) {
+    return subscriptionsFromDocs((await loadAllReceipts(from)).map((doc) => doc.data()));
+  }
+  if (!READ_TOOLS.some((tool) => tool.name === name)) throw new Error(`Unknown tool: ${name}`);
+  return (await runReadTool(name, from, args)).data;
+}
+
+function senderFrom(argv) {
+  const index = argv.indexOf('--from');
+  if (index !== -1) return { from: argv[index + 1] || '', rest: argv.filter((_, i) => i !== index && i !== index + 1) };
+  return { from: parsePhones(getConfig('ALLOWED_PHONES'))[0] || '', rest: argv };
+}
+
+async function ask(question, from) {
   const apiKey = getConfig('GEMINI_API_KEY');
   if (!apiKey) throw new Error('Missing GEMINI_API_KEY');
 
   const genAI = new GoogleGenerativeAI(apiKey);
   const model = genAI.getGenerativeModel({
     model: 'gemini-2.5-flash',
-    tools: [{ functionDeclarations: TOOL_DECLARATIONS }],
+    tools: [{ functionDeclarations: FUNCTION_DECLARATIONS }],
     systemInstruction: `You are a personal spending assistant for a receipt-tracking app called Slip.
 The user has logged receipts via MMS. Answer spending questions concisely using the available tools.
 Amounts are in the receipt's original currency (usually CAD). Be direct and use numbers.
 Today's date is ${new Date().toISOString().slice(0, 10)}.
-When the user says "last month", "this year", etc., compute the exact dates yourself and pass them to the tools.`,
+When the user says "last month", "this year", etc., compute the exact month or dates yourself and pass them to the tools.`,
   });
 
   const chat = model.startChat();
@@ -71,7 +113,7 @@ When the user says "last month", "this year", etc., compute the exact dates your
       toolCalls.map(async part => {
         const { name, args } = part.functionCall;
         try {
-          const result = await executeTool(name, args);
+          const result = await runTool(name, from, args);
           return { functionResponse: { name, response: { result } } };
         } catch (err) {
           return { functionResponse: { name, response: { error: err.message } } };
@@ -86,14 +128,19 @@ When the user says "last month", "this year", etc., compute the exact dates your
 async function main() {
   loadDotenv(path.join(__dirname, '..', '.env'));
 
-  const question = process.argv.slice(2).join(' ').trim();
+  const { from, rest } = senderFrom(process.argv.slice(2));
+  const question = rest.join(' ').trim();
   if (!question) {
-    console.error('Usage: node scripts/ask.js "your question here"');
+    console.error('Usage: node scripts/ask.js [--from +14165551234] "your question here"');
+    process.exit(1);
+  }
+  if (!from) {
+    console.error('Pass --from or set ALLOWED_PHONES to choose whose receipts to ask about');
     process.exit(1);
   }
 
   try {
-    const answer = await ask(question);
+    const answer = await ask(question, from);
     console.log(answer);
   } catch (err) {
     console.error('Error:', err.message);
