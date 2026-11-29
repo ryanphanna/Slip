@@ -1,5 +1,6 @@
 const admin = require('firebase-admin');
 const config = require('./config');
+const { merchantKey } = require('./merchant-key');
 
 function countRecentReceipts(snapshotDocs, from, oneHourAgo, limit) {
   let recentCount = 0;
@@ -75,12 +76,11 @@ async function findDuplicate(receipt, from, { messageSid, messagePart } = {}) {
   }
 
   if (!receipt.merchant || receipt.total == null) return null;
-  const merchantKey = receipt.merchant.trim().toLowerCase();
 
   const windowStart = new Date(Date.now() - config.DUPLICATE_WINDOW_MS);
   const recentSnap = await db.collection('receipts')
     .where('from', '==', from)
-    .where('merchantKey', '==', merchantKey)
+    .where('merchantKey', '==', merchantKey(receipt.merchant))
     .where('total', '==', receipt.total)
     .where('createdAt', '>=', windowStart)
     .limit(1)
@@ -100,7 +100,7 @@ async function findPossibleDuplicate(receipt, from, { excludeId } = {}) {
 
   const snap = await admin.firestore().collection('receipts')
     .where('from', '==', from)
-    .where('merchantKey', '==', receipt.merchant.trim().toLowerCase())
+    .where('merchantKey', '==', merchantKey(receipt.merchant))
     .where('total', '==', receipt.total)
     .where('date', '==', receipt.date)
     .limit(excludeId ? 2 : 1)
@@ -113,7 +113,7 @@ async function findPossibleDuplicate(receipt, from, { excludeId } = {}) {
 function receiptRecord(receipt, from, messageSid, imagePaths = [], extra = {}) {
   return {
     ...receipt,
-    merchantKey: receipt.merchant ? receipt.merchant.trim().toLowerCase() : null,
+    merchantKey: merchantKey(receipt.merchant),
     from,
     messageSid: messageSid || null,
     imagePaths,

@@ -9,6 +9,7 @@ const { monthStatsFromDocs, loadAllReceipts, isMonthKey, shiftMonthKey, topMerch
 const { pointsFromDocs } = require('./loyalty');
 const { removeReceipt } = require('./receipt-delete');
 const { invalidArgument } = require('./errors');
+const { merchantKey } = require('./merchant-key');
 
 const EXPLANATION_MAX_LENGTH = 300;
 // Most receipts one CSV export returns (RYN-864); the web app says when it was cut short.
@@ -46,7 +47,7 @@ async function listReceipts(request) {
   query = query.limit(limit + 1);
 
   if (options.category) query = query.where('category', '==', String(options.category));
-  if (options.merchant) query = query.where('merchantKey', '==', String(options.merchant).trim().toLowerCase());
+  if (options.merchant) query = query.where('merchantKey', '==', merchantKey(options.merchant));
   if (options.startDate) query = query.where('date', '>=', String(options.startDate));
   if (options.endDate) query = query.where('date', '<=', String(options.endDate));
 
@@ -106,7 +107,7 @@ async function updateReceipt(request) {
   const patch = normalizeEditPatch(cleanPatch(rawPatch));
   const next = validateReceipt({ ...snapshot.data(), ...patch });
   // Recompute on every edit so the search/duplicate key always follows the merchant.
-  next.merchantKey = next.merchant ? next.merchant.trim().toLowerCase() : null;
+  next.merchantKey = merchantKey(next.merchant);
   const { FieldValue, Timestamp } = admin.firestore;
   // Saving an explanation leaves the marks alone; only clearing removes them.
   const notes = explanation === undefined ? {}

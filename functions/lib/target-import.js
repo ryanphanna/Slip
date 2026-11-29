@@ -3,6 +3,9 @@ const crypto = require('node:crypto');
 const { validateReceipt } = require('./validate');
 const { requireAuth } = require('./web-auth');
 const { invalidArgument } = require('./errors');
+const { merchantKey } = require('./merchant-key');
+
+const TARGET_KEY = merchantKey('Target');
 
 // Target order history import: each order becomes (or updates) one receipt,
 // and each line item a canonical entry in the items list.
@@ -23,7 +26,7 @@ async function importTargetReceipts(request) {
   const imported = [];
   const skipped = [];
   for (const record of records) {
-    if (String(record.merchant || '').trim().toLowerCase() !== 'target' || !record.sourceOrderId) {
+    if (merchantKey(record.merchant) !== TARGET_KEY || !record.sourceOrderId) {
       throw invalidArgument('Each import record must be a Target receipt with a sourceOrderId');
     }
     const existing = await db.collection('receipts')
@@ -34,12 +37,12 @@ async function importTargetReceipts(request) {
     const receipt = validateReceipt({ ...record, merchant: 'Target' });
     const itemWrites = [];
     receipt.items = receipt.items.map((item) => {
-      const itemId = canonicalItemId(phone, 'target', item);
+      const itemId = canonicalItemId(phone, TARGET_KEY, item);
       itemWrites.push(db.collection('items').doc(itemId).set({
         ...item,
         id: itemId,
         merchant: 'Target',
-        merchantKey: 'target',
+        merchantKey: TARGET_KEY,
         // The receipt's currency, so the web app can show an item's price
         // without loading its receipt (CIV-434).
         currency: receipt.currency,
@@ -69,23 +72,23 @@ async function importTargetReceipts(request) {
       currencyNeedsCheck: record.currency === undefined ? true : admin.firestore.FieldValue.delete(),
     };
     if (!existing.empty) {
-      await existing.docs[0].ref.set({ ...receipt, ...sourceFields, merchantKey: 'target', editedAt: admin.firestore.FieldValue.serverTimestamp() }, { merge: true });
+      await existing.docs[0].ref.set({ ...receipt, ...sourceFields, merchantKey: TARGET_KEY, editedAt: admin.firestore.FieldValue.serverTimestamp() }, { merge: true });
       skipped.push({ sourceOrderId: String(record.sourceOrderId), id: existing.docs[0].id, updated: true });
       continue;
     }
 
     const legacy = receipt.date && receipt.total != null
-      ? await db.collection('receipts').where('from', '==', phone).where('merchantKey', '==', 'target').where('date', '==', receipt.date).where('total', '==', receipt.total).limit(1).get()
+      ? await db.collection('receipts').where('from', '==', phone).where('merchantKey', '==', TARGET_KEY).where('date', '==', receipt.date).where('total', '==', receipt.total).limit(1).get()
       : { empty: true };
     if (!legacy.empty) {
-      await legacy.docs[0].ref.set({ ...sourceFields, ...receipt, merchantKey: 'target', editedAt: admin.firestore.FieldValue.serverTimestamp() }, { merge: true });
+      await legacy.docs[0].ref.set({ ...sourceFields, ...receipt, merchantKey: TARGET_KEY, editedAt: admin.firestore.FieldValue.serverTimestamp() }, { merge: true });
       skipped.push({ sourceOrderId: String(record.sourceOrderId), id: legacy.docs[0].id, updated: true });
       continue;
     }
 
     const ref = db.collection('receipts').doc();
     if (record.currency !== undefined) delete sourceFields.currencyNeedsCheck;
-    await ref.set({ ...receipt, ...sourceFields, merchantKey: 'target', from: phone, ownerUid: uid, messageSid: null, imagePaths: [], createdAt: admin.firestore.FieldValue.serverTimestamp() });
+    await ref.set({ ...receipt, ...sourceFields, merchantKey: TARGET_KEY, from: phone, ownerUid: uid, messageSid: null, imagePaths: [], createdAt: admin.firestore.FieldValue.serverTimestamp() });
     imported.push({ sourceOrderId: String(record.sourceOrderId), id: ref.id });
   }
   return { imported, skipped };

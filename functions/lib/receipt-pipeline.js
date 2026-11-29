@@ -1,6 +1,7 @@
 const { parseReceiptFromBase64, parseReceiptFromText, photoReadNothing } = require('./receipt');
 const { readReceipt, checkReceipt } = require('./receipt-checks');
 const { appError } = require('./errors');
+const { merchantKey } = require('./merchant-key');
 
 // From photos or pasted text to a clean, checked receipt, the same way for
 // every path that reads one (text message, retry from Notifications, the
@@ -58,7 +59,7 @@ function rereadUpdate(receipt, flags, deleteField) {
   const stale = READ_MARKS.filter((mark) => !Object.prototype.hasOwnProperty.call(flags, mark));
   return {
     ...receipt,
-    merchantKey: receipt.merchant ? receipt.merchant.trim().toLowerCase() : null,
+    merchantKey: merchantKey(receipt.merchant),
     ...Object.fromEntries(stale.map((mark) => [mark, deleteField])),
     ...flags,
   };
