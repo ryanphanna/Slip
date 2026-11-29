@@ -176,6 +176,8 @@ export default function ReceiptDetail({ receipt, onClose, onSaved, onDeleted, on
       <div><small>Category</small><strong>{receipt.category || 'Other'}</strong></div>
       <div><small>Items</small><strong>{(receipt.items || []).length}</strong></div>
       <div><small>Type</small><strong>{receipt.type === 'refund' ? 'Refund' : 'Purchase'}</strong></div>
+      {receipt.source === 'manual' && <div><small>Source</small><strong>Entered by hand</strong></div>}
+      {receipt.note && <div className="receipt-note"><small>Note</small><strong>{receipt.note}</strong></div>}
       {charge && <div className="statement-charge">
         <small>Card charge</small>
         <strong>{charge.line}</strong>

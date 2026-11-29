@@ -1107,6 +1107,33 @@ button:hover {
   margin-top: 1.5rem;
 }
 
+/* Add a cash purchase by hand (RYN-870) */
+
+.add-purchase .detail-form {
+  max-width: 38rem;
+}
+
+.field-grid .field-wide {
+  grid-column: 1 / -1;
+}
+
+.field-grid textarea {
+  background: #fffdf8;
+  border: 1px solid #cfc5b4;
+  border-radius: 9px;
+  color: #25231f;
+  font: inherit;
+  font-size: 1rem;
+  padding: .6rem .75rem;
+  resize: vertical;
+  width: 100%;
+}
+
+.field-grid textarea:focus {
+  border-color: #9d4e2d;
+  outline: 3px solid #9d4e2d22;
+}
+
 /* Receipt detail: read-only view */
 
 .read-only-detail {
@@ -1139,7 +1166,8 @@ button:hover {
 }
 
 /* The matched card or bank line (RYN-868) */
-.summary-grid .statement-charge {
+.summary-grid .statement-charge,
+.summary-grid .receipt-note {
   grid-column: 1 / -1;
 }
 

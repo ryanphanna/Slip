@@ -1,6 +1,7 @@
 const admin = require('firebase-admin');
-const { validateReceipt, normalizeEditPatch, normalizeItemPatch, EDITABLE_FIELDS } = require('./validate');
-const { CHECK_FIELDS, isFlagged } = require('./receipt-checks');
+const { validateReceipt, normalizeEditPatch, normalizeItemPatch, dateAfterArrival, EDITABLE_FIELDS } = require('./validate');
+const { CHECK_FIELDS, isFlagged, checkReceipt } = require('./receipt-checks');
+const { saveReceipt, checkRateLimit } = require('./store');
 const { getSettings, updateSettings } = require('./settings');
 const { requireAuth, loadOwnedDoc } = require('./web-auth');
 const { downloadImage } = require('./image-store');
@@ -8,14 +9,16 @@ const importTokens = require('./import-tokens');
 const { monthStatsFromDocs, loadAllReceipts, isMonthKey, shiftMonthKey, topMerchants, yearStatsFromDocs, spendingYears, subscriptionsFromDocs } = require('./query');
 const { pointsFromDocs } = require('./loyalty');
 const { removeReceipt } = require('./receipt-delete');
-const { invalidArgument } = require('./errors');
+const { invalidArgument, resourceExhausted } = require('./errors');
 const { merchantKey } = require('./merchant-key');
 const { isStatementEntry } = require('./statement-entry');
 const { explanationNote } = require('./explanations');
 const { getAllBudgets, budgetRows, checkBudgetInput, setBudget } = require('./budget');
-const { isSpending, SPENDING_CATEGORIES } = require('./categories');
+const { isSpending, SPENDING_CATEGORIES, VALID_CATEGORIES } = require('./categories');
 
 const EXPLANATION_MAX_LENGTH = 300;
+const NOTE_MAX_LENGTH = 300;
+const MERCHANT_MAX_LENGTH = 120;
 // Most receipts one CSV export returns (RYN-864); the web app says when it was cut short.
 const EXPORT_MAX_RECEIPTS = 5000;
 const VISIBLE_FAILURE_STATUSES = new Set(['failed', 'pending', '', 'resolved', 'duplicate', 'retrying']);
@@ -122,6 +125,43 @@ async function updateReceipt(request) {
   await ref.set({ ...next, ...writtenNotes, ...deletes, editedAt: FieldValue.serverTimestamp() }, { merge: true });
   // Cleared fields come back as null so the web app drops them from its copy.
   return { id, ...next, ...notes, ...Object.fromEntries(cleared.map((field) => [field, null])) };
+}
+
+// A purchase typed in by hand on the web app, such as one paid in cash
+// (RYN-870): merchant, date, total, category and an optional note. Saved
+// like any receipt (same validation, owner, rate limit and possible-duplicate
+// check) with `source: 'manual'` and no photo. No resend check: it ignores the
+// date, so typing in a backlog (the same coffee on Nov 1 and Nov 3) would drop
+// the second one; the form's Save button is disabled while saving instead.
+// The date was typed, not read, so it isn't marked for checking; a future
+// date is rejected instead.
+async function addReceipt(request) {
+  const { uid, phone } = requireAuth(request);
+  const data = request.data || {};
+  const merchant = typeof data.merchant === 'string' ? data.merchant.trim() : '';
+  if (!merchant) throw invalidArgument('Merchant is required');
+  if (merchant.length > MERCHANT_MAX_LENGTH) throw invalidArgument(`Merchant must be ${MERCHANT_MAX_LENGTH} characters or fewer`);
+  if (data.date == null || data.date === '') throw invalidArgument('Date is required');
+  const { date, total } = normalizeEditPatch({ date: data.date, total: data.total });
+  if (dateAfterArrival(date)) throw invalidArgument("Date can't be in the future");
+  if (!(total > 0)) throw invalidArgument('Total must be more than 0');
+  if (!VALID_CATEGORIES.includes(data.category)) throw invalidArgument(`Category must be one of: ${VALID_CATEGORIES.join(', ')}`);
+  if (data.note != null && typeof data.note !== 'string') throw invalidArgument('Note must be text');
+  const note = (data.note || '').trim();
+  if (note.length > NOTE_MAX_LENGTH) throw invalidArgument(`Note must be ${NOTE_MAX_LENGTH} characters or fewer`);
+
+  const limit = await checkRateLimit(phone);
+  if (limit.exceeded) throw resourceExhausted('Too many receipts saved recently. Try again later.');
+  const receipt = validateReceipt({ merchant, date, total, category: data.category, currency: 'CAD', type: 'purchase', items: [] });
+  const { flags } = await checkReceipt(receipt, phone, { skipResendCheck: true });
+  const { dateNeedsCheck, ...marks } = flags;
+  const id = await saveReceipt(receipt, phone, null, [], {
+    ...marks,
+    source: 'manual',
+    ...(note ? { note } : {}),
+    ownerUid: uid,
+  });
+  return serializeDoc(await admin.firestore().collection('receipts').doc(id).get());
 }
 
 // Deletes one of the caller's receipts and its unused photos (RYN-865).
@@ -337,6 +377,7 @@ module.exports = {
   listReceipts,
   getReceipt,
   updateReceipt,
+  addReceipt,
   deleteReceipt,
   listFlaggedReceipts,
   listStatementCharges,

@@ -11,7 +11,7 @@ const admin = require('firebase-admin');
 const { parseReceiptFromBase64, parseReceiptFromText } = require('../lib/receipt');
 const {
   cleanPatch, requireAuth, EDITABLE_FIELDS, VISIBLE_FAILURE_STATUSES,
-  listReceipts, getReceipt, updateReceipt, deleteReceipt, listFlaggedReceipts, listStatementCharges, exportReceipts, EXPORT_MAX_RECEIPTS, listProcessingFailures, listNotifications,
+  listReceipts, getReceipt, updateReceipt, addReceipt, deleteReceipt, listFlaggedReceipts, listStatementCharges, exportReceipts, EXPORT_MAX_RECEIPTS, listProcessingFailures, listNotifications,
   listItems, updateItem,
   getUserSettings, updateUserSettings,
 } = require('../lib/web-api');
@@ -873,5 +873,65 @@ describe('user settings', () => {
     await updateUserSettings({ ...AUTH, data: { patch: { monthlyDigestEnabled: false } } });
     const updated = await getUserSettings(AUTH);
     expect(updated.monthlyDigestEnabled).toBe(false);
+  });
+});
+
+describe('addReceipt (RYN-870)', () => {
+  const daysAgo = (days) => new Date(Date.now() - days * 86400000).toISOString().slice(0, 10);
+  const CASH = { merchant: '  Corner Store ', date: daysAgo(2), total: '12.50', category: 'Grocery', note: ' paid cash ' };
+  const saved = () => [...(fake.store.receipts?.values() || [])];
+
+  it('saves a hand-entered purchase on the caller\'s account, marked as manual', async () => {
+    const result = await addReceipt({ ...AUTH, data: CASH });
+    expect(result).toMatchObject({ id: expect.any(String), merchant: 'Corner Store', date: CASH.date, total: 12.5, category: 'Grocery', currency: 'CAD', type: 'purchase', items: [], source: 'manual', note: 'paid cash', from: '+14165551234', ownerUid: 'user-1', imagePaths: [], messageSid: null });
+    expect(result.merchantKey).toBeTruthy();
+    expect(result.dateNeedsCheck).toBeUndefined();
+    expect(saved()).toHaveLength(1);
+  });
+
+  it('leaves out an empty note and keeps an old date unflagged', async () => {
+    const result = await addReceipt({ ...AUTH, data: { ...CASH, note: '   ', date: daysAgo(400) } });
+    expect(result.note).toBeUndefined();
+    expect(result.dateNeedsCheck).toBeUndefined();
+  });
+
+  it.each([
+    [{ merchant: '' }, 'Merchant is required'],
+    [{ merchant: 'x'.repeat(121) }, 'Merchant must be 120 characters or fewer'],
+    [{ date: '' }, 'Date is required'],
+    [{ date: '2026-02-31' }, 'Date must be a real date like 2026-03-14'],
+    [{ date: daysAgo(-5) }, "Date can't be in the future"],
+    [{ total: '' }, 'Total is required'],
+    [{ total: '1,234.50' }, 'Total must be a number like 1234.50'],
+    [{ total: 0 }, 'Total must be more than 0'],
+    [{ total: -4 }, 'Total must be more than 0'],
+    [{ category: 'Snacks' }, 'Category must be one of'],
+    [{ note: 5 }, 'Note must be text'],
+    [{ note: 'x'.repeat(301) }, 'Note must be 300 characters or fewer'],
+  ])('rejects %j', async (change, message) => {
+    await expect(addReceipt({ ...AUTH, data: { ...CASH, ...change } })).rejects.toMatchObject({ code: 'invalid-argument', message: expect.stringContaining(message) });
+    expect(saved()).toHaveLength(0);
+  });
+
+  it('saves the same store and total on another date moments later (a backlog being typed in)', async () => {
+    const first = await addReceipt({ ...AUTH, data: CASH });
+    const second = await addReceipt({ ...AUTH, data: { ...CASH, date: daysAgo(4) } });
+    expect(second.id).not.toBe(first.id);
+    expect(second.possibleDuplicate).toBeUndefined();
+    expect(saved()).toHaveLength(2);
+  });
+
+  it('saves a same-day repeat moments later, flagged as a possible duplicate', async () => {
+    const first = await addReceipt({ ...AUTH, data: CASH });
+    const again = await addReceipt({ ...AUTH, data: CASH });
+    expect(again).toMatchObject({ possibleDuplicate: true, possibleDuplicateOf: first.id });
+    expect(saved()).toHaveLength(2);
+  });
+
+  it('flags a possible duplicate of an earlier receipt with the same store, total and date', async () => {
+    const createdAt = admin.firestore.Timestamp.fromMillis(Date.now() - 86400000);
+    seed('receipts', 'earlier', { from: '+14165551234', merchant: 'Corner Store', merchantKey: 'corner store', total: 12.5, date: CASH.date, createdAt });
+    const result = await addReceipt({ ...AUTH, data: CASH });
+    expect(result).toMatchObject({ possibleDuplicate: true, possibleDuplicateOf: 'earlier' });
   });
 });

@@ -16,6 +16,26 @@ export function amountOrNull(value) {
   return Number.isNaN(n) ? value : n;
 }
 
+// Today's date on this device as YYYY-MM-DD, the default for a purchase
+// added by hand.
+export function localToday(now = new Date()) {
+  const pad = (n) => String(n).padStart(2, '0');
+  return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
+}
+
+// What the Add purchase form sends to addReceipt (RYN-870). The server
+// checks every field; this only trims text and leaves out an empty note.
+export function manualPurchase(draft) {
+  const note = String(draft.note || '').trim();
+  return {
+    merchant: String(draft.merchant || '').trim(),
+    date: draft.date || '',
+    total: amountOrNull(draft.total),
+    category: draft.category || '',
+    ...(note ? { note } : {}),
+  };
+}
+
 export function normalizePhone(value) {
   const digits = String(value || '').replace(/[^\d]/g, '');
   if (digits.length === 10) return `+1${digits}`;

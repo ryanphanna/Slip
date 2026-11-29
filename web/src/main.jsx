@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { onAuthStateChanged, signOut } from 'firebase/auth';
 import Topbar from './components/Topbar.jsx';
+import AddPurchase from './components/AddPurchase.jsx';
 import ReceiptDetail from './components/ReceiptDetail.jsx';
 import { auth, call, isConfigured } from './firebase.js';
 import { CATEGORIES, isFlagged } from './format.js';
@@ -34,6 +35,7 @@ function Inbox({ user }) {
   const [settings, setSettings] = useState({ monthlyDigestEnabled: true });
   const [failures, setFailures] = useState([]);
   const [selected, setSelected] = useState(null);
+  const [addingPurchase, setAddingPurchase] = useState(false);
   const [view, setViewState] = useState(() => viewFromPath(window.location.pathname));
   const [recapMonth, setRecapMonth] = useState(() => recapMonthFromPath(window.location.pathname));
   const [recapVersion, setRecapVersion] = useState(0);
@@ -154,6 +156,15 @@ function Inbox({ user }) {
     setRecapVersion((version) => version + 1);
   }
 
+  // A purchase added by hand (RYN-870) joins the list and opens.
+  function receiptAdded(receipt) {
+    setReceipts((all) => [receipt, ...all]);
+    if (isFlagged(receipt)) setFlaggedReceipts((all) => [receipt, ...all]);
+    setAddingPurchase(false);
+    setSelected(receipt);
+    setRecapVersion((version) => version + 1);
+  }
+
   // A deleted receipt leaves every list; the panel closes back to where it was opened.
   function receiptDeleted(id) {
     setReceipts((all) => all.filter((r) => r.id !== id));
@@ -197,7 +208,12 @@ function Inbox({ user }) {
       loadingMore={loadingMore}
       onLoadMore={() => load({ append: true, cursor: nextCursor })}
       onSelect={setSelected}
+      onAddPurchase={() => { setSelected(null); setAddingPurchase(true); }}
     />}
+    {addingPurchase && <>
+      <div className="detail-backdrop" onClick={() => setAddingPurchase(false)} />
+      <AddPurchase onClose={() => setAddingPurchase(false)} onAdded={receiptAdded} />
+    </>}
     {selected && <>
       <div className="detail-backdrop" onClick={() => setSelected(null)} />
       <ReceiptDetail receipt={selected} categories={categories} onClose={() => setSelected(null)} onSaved={receiptSaved} onDeleted={receiptDeleted} onOpenReceipt={openReceipt} />

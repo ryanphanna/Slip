@@ -272,6 +272,7 @@ function callable(handler, { secrets = [], ...options } = {}) {
 exports.listReceipts = callable(webApi.listReceipts);
 exports.getReceipt = callable(webApi.getReceipt);
 exports.updateReceipt = callable(webApi.updateReceipt);
+exports.addReceipt = callable(webApi.addReceipt);
 exports.deleteReceipt = callable(webApi.deleteReceipt);
 exports.listFlaggedReceipts = callable(webApi.listFlaggedReceipts);
 exports.listStatementCharges = callable(webApi.listStatementCharges);

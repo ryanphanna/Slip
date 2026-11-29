@@ -4,7 +4,7 @@
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 import { test } from 'node:test';
-import { CATEGORIES, CHECK_FIELDS, SPENDING_CATEGORIES, budgetLabel, dateReadAs, flagReasons, isFlagged, statementCharge } from './format.js';
+import { CATEGORIES, CHECK_FIELDS, SPENDING_CATEGORIES, budgetLabel, dateReadAs, flagReasons, isFlagged, localToday, manualPurchase, statementCharge } from './format.js';
 
 const require = createRequire(import.meta.url);
 const server = {
@@ -64,4 +64,16 @@ test('dateReadAs shows the year Slip corrected, and nothing otherwise (RYN-929)'
   const [reason] = flagReasons({ date: '2026-11-02', dateNeedsCheck: true, dateCorrectedFrom: '2024-11-02' });
   assert.equal(reason.text, 'Check the date: read as Nov 2, 2024');
   assert.equal(flagReasons({ date: '2026-11-02', dateNeedsCheck: true })[0].text, 'Check the date');
+});
+
+test('manualPurchase trims the form and leaves out an empty note (RYN-870)', () => {
+  assert.deepEqual(manualPurchase({ merchant: '  Corner Store ', date: '2026-11-02', total: '12.50', category: 'Grocery', note: ' paid cash ' }),
+    { merchant: 'Corner Store', date: '2026-11-02', total: 12.5, category: 'Grocery', note: 'paid cash' });
+  assert.deepEqual(manualPurchase({ merchant: '', date: '', total: '', category: '', note: '  ' }),
+    { merchant: '', date: '', total: null, category: '' });
+  assert.equal(manualPurchase({ total: '1,234' }).total, '1,234');
+});
+
+test('localToday is the device\'s calendar date', () => {
+  assert.equal(localToday(new Date(2026, 0, 5, 23, 30)), '2026-01-05');
 });

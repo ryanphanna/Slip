@@ -24,7 +24,7 @@ export function filterReceipts(receipts, search, filters, sortOrder) {
     });
 }
 
-export default function ReceiptsView({ receipts, flaggedReceipts = [], statementCharges = null, statementError = '', categories, search, sortOrder, onSortChange, showFilters, onToggleFilters, filters, onFiltersChange, hasMore, loadingMore, onLoadMore, onSelect }) {
+export default function ReceiptsView({ receipts, flaggedReceipts = [], statementCharges = null, statementError = '', categories, search, sortOrder, onSortChange, showFilters, onToggleFilters, filters, onFiltersChange, hasMore, loadingMore, onLoadMore, onSelect, onAddPurchase }) {
   // Flagged comes from its own complete list, not the pages loaded so far.
   // So do statement charges with no receipt (RYN-868).
   const flaggedOnly = filters.show === 'flagged';
@@ -60,6 +60,7 @@ export default function ReceiptsView({ receipts, flaggedReceipts = [], statement
   return <>
     <section className="toolbar">
       {exportStatus && <span className="status">{exportStatus}</span>}
+      {onAddPurchase && <button className="toolbar-link" onClick={onAddPurchase}>Add cash purchase</button>}
       <button className="toolbar-link" disabled={exportStatus === 'Preparing CSV…' || (statementOnly && !statementCharges)} onClick={exportCsv}>Export CSV</button>
       <label className="sort-control">Sort<select aria-label="Sort receipts" value={sortOrder} onChange={(e) => onSortChange(e.target.value)}>
         <option value="newest">Newest</option>
