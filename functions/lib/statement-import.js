@@ -101,6 +101,14 @@ function classify(t, rules = []) {
   return 'unknown';
 }
 
+// Every charge named on a receipt's statement mark: the one it was marked
+// for, and `others` that may also be it.
+function reviewCharges(doc) {
+  const review = doc?.statementReview;
+  if (!review) return [];
+  return [review.charge, ...(Array.isArray(review.others) ? review.others : [])].filter(Boolean);
+}
+
 // ---------------------------------------------------------------------------
 // Already in Slip: a saved `statement` field (on a statement entry or a
 // matched receipt) with the same amount and a description sharing a word,
@@ -108,7 +116,8 @@ function classify(t, rules = []) {
 // Labels can differ between the Notion ledger and the statement files, so
 // the account only counts when the description says nothing. Amounts compare
 // either way, since some backfilled chequing lines were saved with the sign
-// flipped. A charge already named on a receipt's statement mark counts too.
+// flipped. A charge already named on a receipt's statement mark (its charge
+// or one of its others) counts too.
 // Each saved field takes at most one charge, nearest date first. Returns a
 // Map transaction -> { doc, how: 'saved' | 'flagged', signFlipped }.
 // ---------------------------------------------------------------------------
@@ -116,7 +125,7 @@ function alreadyInSlip(transactions, docs) {
   const saved = [];
   for (const doc of docs) {
     if (doc.statement) saved.push({ doc, charge: doc.statement, how: 'saved' });
-    if (doc.statementReview?.charge) saved.push({ doc, charge: doc.statementReview.charge, how: 'flagged' });
+    reviewCharges(doc).forEach((charge) => saved.push({ doc, charge, how: 'flagged' }));
   }
   const byAmount = new Map();
   saved.forEach((s, index) => {
@@ -246,6 +255,42 @@ function matchToReceipts(transactions, receipts, { rules = [], guardReceipts = r
     unclear.push({ receipt: r, transaction: c.t, reason: REASONS.guard });
   }
   return { matches, unclear };
+}
+
+// Receipts a charge may still be linked to: real receipts with no charge
+// linked and no statement mark. A marked receipt waits for the user, so a
+// later run never links it to a different charge than the one it names.
+function freeReceipts(receipts) {
+  return receipts.filter((r) => !isStatementEntry(r) && !r.statement && !r.statementReview);
+}
+
+// The statement marks to save for `unclear` pairs: one per receipt. The
+// first charge for a receipt is its `charge`; every other charge that may be
+// that receipt goes in `others`, so each is recorded and a re-run counts it
+// as already in Slip. A receipt marked before keeps its mark and gains the
+// new charges in `others`. Returns [{ receipt, statementReview }] for the
+// receipts whose mark changes.
+function planMarks(unclear) {
+  const byReceipt = new Map();
+  for (const u of unclear) {
+    if (!byReceipt.has(u.receipt)) byReceipt.set(u.receipt, []);
+    byReceipt.get(u.receipt).push(u);
+  }
+  const same = (a, b) => a.account === b.account && a.date === b.date && close(a.amount, b.amount) && a.description === b.description;
+  const marks = [];
+  for (const [receipt, list] of byReceipt) {
+    const old = receipt.statementReview || null;
+    const review = old ? { ...old, others: [...(old.others || [])] } : { reason: list[0].reason, charge: statementField(list[0].transaction), others: [] };
+    const known = () => [review.charge, ...review.others].filter(Boolean);
+    for (const u of list) {
+      const charge = statementField(u.transaction);
+      if (!known().some((c) => same(c, charge))) review.others.push(charge);
+    }
+    if (!review.others.length) delete review.others;
+    const before = (old?.others || []).length;
+    if (!old || (review.others || []).length !== before) marks.push({ receipt, statementReview: review });
+  }
+  return marks;
 }
 
 // ---------------------------------------------------------------------------
@@ -531,6 +576,9 @@ function recategorize(doc, { rules = [], learned = new Map() } = {}) {
 
 module.exports = {
   REASONS,
+  reviewCharges,
+  freeReceipts,
+  planMarks,
   streetName,
   recategorize,
   learnedFromDocs,

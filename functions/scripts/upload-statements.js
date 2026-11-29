@@ -7,7 +7,8 @@
  * Reads the files (lib/statement-files), loads the account's receipts and
  * rules (statement_rules), then:
  *   - a charge matching a receipt links to it (the receipt gets `statement`)
- *   - an unclear pair marks the receipt for review (`statementReview`)
+ *   - an unclear pair marks the receipt for review (`statementReview`); every
+ *     other charge that may be the same receipt is kept on that mark too
  *   - other spending, rent, bills, card fees, reloads, transfers and income
  *     are saved as statement entries
  *
@@ -31,7 +32,7 @@ const { importReceipt } = require('../lib/import-receipt');
 const { loadStatementTombstones } = require('../lib/receipt-delete');
 const { listFiles, readStatementFiles } = require('../lib/statement-files');
 const {
-  classify, alreadyInSlip, matchToReceipts, assignKeys, planEntries, statementField,
+  classify, alreadyInSlip, matchToReceipts, assignKeys, planEntries, statementField, freeReceipts, planMarks,
 } = require('../lib/statement-import');
 
 const { STATEMENT_TOKEN_ID: TOKEN_ID, isStatementEntry } = require('../lib/statement-entry');
@@ -104,9 +105,10 @@ async function main() {
   transactions.forEach((t) => { t.bucket = classify(t, rules); });
   const keys = assignKeys(transactions, rules);
 
-  // Real receipts: not statement entries. Free ones have no charge linked yet.
+  // Real receipts: not statement entries. Free ones have no charge linked
+  // and no mark waiting for review.
   const real = docs.filter((d) => !isStatementEntry(d));
-  const free = real.filter((d) => !d.statement);
+  const free = freeReceipts(real);
   const inSlip = alreadyInSlip(transactions, known);
   const open = transactions.filter((t) => !inSlip.has(t));
   const { matches, unclear } = matchToReceipts(open, free, { rules, guardReceipts: real });
@@ -167,7 +169,7 @@ async function main() {
     return;
   }
 
-  const done = { saved: 0, already: 0, duplicate: 0, failed: 0, linked: 0, marked: 0, markKept: 0 };
+  const done = { saved: 0, already: 0, duplicate: 0, failed: 0, linked: 0, marked: 0 };
   for (const entry of entries) {
     try {
       const result = await importReceipt(
@@ -190,12 +192,9 @@ async function main() {
     await db.collection('receipts').doc(m.receipt.id).update({ statement: statementField(m.transaction) });
     done.linked++;
   }
-  // One mark per receipt; a receipt that already has one keeps it.
-  const marked = new Set();
-  for (const u of unclear) {
-    if (u.receipt.statementReview || marked.has(u.receipt.id)) { done.markKept++; continue; }
-    await db.collection('receipts').doc(u.receipt.id).update({ statementReview: { reason: u.reason, charge: statementField(u.transaction) } });
-    marked.add(u.receipt.id);
+  // One mark per receipt, naming every charge that may be it.
+  for (const mark of planMarks(unclear)) {
+    await db.collection('receipts').doc(mark.receipt.id).update({ statementReview: mark.statementReview });
     done.marked++;
   }
   console.log('\nSaved:', done);

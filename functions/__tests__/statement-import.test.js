@@ -496,6 +496,66 @@ describe('card cash back (RYN-902)', () => {
   });
 });
 
+describe('a re-run after a save is clean (RYN-902)', () => {
+  const { freeReceipts, planMarks, statementField } = require('../lib/statement-import');
+
+  // What scripts/upload-statements.js does, with the saves applied to `docs`.
+  function run(docs, lines, { save }) {
+    const transactions = lines();
+    transactions.forEach((t) => { t.bucket = classify(t); });
+    const real = docs.filter((d) => !d.importSource);
+    const inSlip = alreadyInSlip(transactions, docs);
+    const open = transactions.filter((t) => !inSlip.has(t));
+    const { matches, unclear } = matchToReceipts(open, freeReceipts(real), { guardReceipts: real });
+    const { entries } = planEntries(transactions, { docs, matches, unclear });
+    if (save) {
+      entries.forEach((e) => docs.push({ id: `e${docs.length}`, ...e.args, importSource: { client: 'statement' }, statement: e.statement }));
+      matches.forEach((m) => { m.receipt.statement = statementField(m.transaction); });
+      planMarks(unclear).forEach((mark) => { mark.receipt.statementReview = mark.statementReview; });
+    }
+    return { entries: entries.length, matches: matches.length, unclear: unclear.length };
+  }
+
+  test('three same-amount charges near one receipt: one mark names them all', () => {
+    const coffee = receipt({ merchant: 'Burger Place', date: '2031-09-01', total: 1.13 });
+    const docs = [coffee];
+    const lines = () => [
+      tx({ date: '2031-08-29', description: 'PRETEND CORNER A', amount: 1.13 }),
+      tx({ date: '2031-09-01', description: 'PRETEND CORNER A', amount: 1.13 }),
+      tx({ date: '2031-09-01', description: 'PRETEND MALL B', amount: 1.13 }),
+    ];
+    const first = run(docs, lines, { save: true });
+    expect(first.unclear).toBe(3);
+    expect(coffee.statementReview.charge).toBeTruthy();
+    expect(coffee.statementReview.others).toHaveLength(2);
+    expect(run(docs, lines, { save: false })).toEqual({ entries: 0, matches: 0, unclear: 0 });
+  });
+
+  test('a receipt marked before gains the new charges instead of being linked to one', () => {
+    const coffee = receipt({
+      merchant: 'Burger Place', date: '2031-09-01', total: 1.13,
+      statementReview: { reason: 'x', charge: { account: 'Test Card', date: '2031-09-01', amount: 1.13, description: 'PRETEND CORNER A' } },
+    });
+    const docs = [coffee];
+    const lines = () => [
+      tx({ date: '2031-09-01', description: 'PRETEND CORNER A', amount: 1.13 }),
+      tx({ date: '2031-09-01', description: 'PRETEND MALL B', amount: 1.13 }),
+    ];
+    const first = run(docs, lines, { save: true });
+    expect(first).toEqual({ entries: 0, matches: 0, unclear: 1 });
+    expect(coffee.statement).toBeUndefined();
+    expect(coffee.statementReview.others.map((c) => c.description)).toEqual(['PRETEND MALL B']);
+    expect(run(docs, lines, { save: false })).toEqual({ entries: 0, matches: 0, unclear: 0 });
+  });
+
+  test('a deleted receipt keeps every charge its mark named', () => {
+    const { statementTombstone } = require('../lib/receipt-delete');
+    const charge = (description) => ({ account: 'Test Card', date: '2031-09-01', amount: 1.13, description });
+    const tomb = statementTombstone('r1', { from: '+1', statementReview: { reason: 'x', charge: charge('A'), others: [charge('B')] } });
+    expect(tomb.statementReview.others).toEqual([charge('B')]);
+  });
+});
+
 describe('recategorize (RYN-902)', () => {
   const { recategorize } = require('../lib/statement-import');
   const entry = (fields) => ({

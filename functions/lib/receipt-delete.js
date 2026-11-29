@@ -5,8 +5,8 @@ const { classifyImage, RECEIPT_IMAGE_PREFIXES } = require('./image-store');
 // scripts/delete.js. Callers check who owns the receipt first.
 //
 // A receipt can carry a statement line: `statement` (a charge matched to it,
-// or the statement entry itself) or `statementReview.charge` (a charge that
-// may be it). The statement import skips charges named on a saved receipt,
+// or the statement entry itself) or `statementReview.charge` and `.others`
+// (charges that may be it). The statement import skips charges named on a saved receipt,
 // so without a record the next import would add the deleted charge back as
 // a new entry. Its charges are kept in deleted_statement_charges, which
 // scripts/upload-statements.js reads as "already in Slip".
@@ -14,7 +14,9 @@ const { classifyImage, RECEIPT_IMAGE_PREFIXES } = require('./image-store');
 // The tombstone for a receipt with a statement line, or null.
 function statementTombstone(id, data) {
   const statement = data.statement || null;
-  const review = data.statementReview?.charge ? { charge: data.statementReview.charge } : null;
+  const others = Array.isArray(data.statementReview?.others) ? data.statementReview.others : [];
+  const review = data.statementReview?.charge
+    ? { charge: data.statementReview.charge, ...(others.length ? { others } : {}) } : null;
   if (!statement && !review) return null;
   return {
     from: data.from || null,
