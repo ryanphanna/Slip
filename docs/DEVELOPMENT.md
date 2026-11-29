@@ -15,3 +15,14 @@ The browser uses Firebase Phone Authentication and calls authenticated Cloud Fun
 ---
 
 [Back to Home](../README.md)
+
+## Backups
+
+Firestore takes a daily backup, kept for 7 days (set up 2026-11-28). List and restore:
+
+```sh
+gcloud firestore backups list --project=slip-c742b --location=<region>
+gcloud firestore databases restore --project=slip-c742b --source-backup=<backup name> --destination-database=<new db id>
+```
+
+A restore goes into a new database; point the app at it or copy data back. The backups live in the same Google Cloud project, so deleting the project deletes them too.
