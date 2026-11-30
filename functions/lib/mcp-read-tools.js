@@ -55,7 +55,7 @@ const READ_TOOLS = [
   },
   {
     name: 'get_accounts',
-    description: 'Cards and bank accounts seen in imported statements: kind, first and last line dates, months covered, months in between with no lines, number of lines, and the last month seen when nothing has come in since before last month. Only the last 4 digits of an account are kept; last4 is null for lines saved before they were.',
+    description: 'Cards and bank accounts seen in imported statements: kind, first and last line dates, months covered, months in between with no lines, number of lines, and the last month seen when nothing has come in since before last month. Only the last 4 digits of an account are kept; last4 is null for lines saved before they were. When such lines could belong to more than one account of that name, they are listed apart as "<name>, account not known" with accountNotKnown true.',
     inputSchema: { type: 'object', properties: {}, additionalProperties: false },
   },
 ];
@@ -174,7 +174,7 @@ async function points(from) {
 async function accounts(from) {
   const list = accountsFromDocs(await receiptData(from));
   const text = list.length
-    ? list.map((a) => `${a.name} (${a.kind}): ${a.firstDate} to ${a.lastDate}, ${a.chargeCount} ${a.chargeCount === 1 ? 'line' : 'lines'}${a.noStatementSince ? `, nothing since ${a.noStatementSince}` : ''}`).join('\n')
+    ? list.map((a) => `${a.name}${a.last4 ? ` ending ${a.last4}` : ''} (${a.kind}): ${a.firstDate} to ${a.lastDate}, ${a.chargeCount} ${a.chargeCount === 1 ? 'line' : 'lines'}${a.noStatementSince ? `, nothing since ${a.noStatementSince}` : ''}`).join('\n')
     : 'No imported statements found.';
   return { text, data: { accounts: list } };
 }

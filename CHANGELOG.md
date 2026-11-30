@@ -23,6 +23,7 @@ All notable changes to this project will be documented in this file.
 - **Explain this charge notes remember what they answered**: each note is saved with the flags it was about, so the note still makes sense after the flags change. Notes are still acted on later, not automatically. (RYN-868)
 
 ### Fixed
+- **Cards & accounts showed the same card twice**: older statement lines saved as "Amex Marriott" or "Simplii chequing" now show under Amex Marriott Bonvoy and Simplii No Fee Chequing. Older lines with no last 4 join the account when there's only one of that name; when there are two (the Simplii chequing accounts) they show as "account not known" without a missing-months or no-statement warning, rather than guessing. (RYN-871)
 - **Statement imports used up the daily receipt limit**: charges saved from a statement and receipts added by an AI assistant counted toward the 100-a-day and 25-an-hour texting limits, so a big statement import blocked texting receipts for a day. Now only receipts you text or enter yourself count; AI imports keep their own per-token limit.
 - **Receipt texts could stall after Slip answered Twilio**: reading a texted receipt ran after the webhook had replied, when the server may slow it to a crawl. Each text is now saved first and read by its own worker, so it always finishes, and Twilio still gets its answer within seconds. (RYN-112)
 - **Laundry top-ups filed as rent**: a Medallion charge under $100 from a statement is a laundry-card top-up, so it now files as Home: Laundry even when a saved rule says Medallion is rent.

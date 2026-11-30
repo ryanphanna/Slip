@@ -86,6 +86,53 @@ describe('accountsFromDocs (RYN-871)', () => {
     ]);
   });
 
+  it('shows older name variants under one name, ignoring case', () => {
+    const accounts = accountsFromDocs([
+      line('Amex Marriott', '2026-09-01'),
+      line('AMEX MARRIOTT', '2026-09-15'),
+      line('Amex Marriott Bonvoy', '2026-10-01'),
+      line('Simplii chequing', '2026-10-02'),
+      line('Simplii No Fee Chequing', '2026-10-03'),
+    ], NOW);
+    expect(accounts.map((a) => [a.name, a.chargeCount, a.kind])).toEqual([
+      ['Simplii No Fee Chequing', 2, 'chequing'],
+      ['Amex Marriott Bonvoy', 3, 'credit card'],
+    ]);
+  });
+
+  it('folds lines with no last 4 into the only account of that name that has one', () => {
+    const at = (last4, date) => ({ statement: { account: 'Simplii Cash Back', ...(last4 ? { accountLast4: last4 } : {}), date } });
+    const accounts = accountsFromDocs([at(null, '2026-07-10'), at('5331', '2026-10-01'), at(null, '2026-08-10')], NOW);
+    expect(accounts).toEqual([expect.objectContaining({
+      name: 'Simplii Cash Back', last4: '5331', chargeCount: 3, firstDate: '2026-07-10',
+      months: ['2026-07', '2026-08', '2026-10'], gaps: ['2026-09'],
+    })]);
+    expect(accounts[0].accountNotKnown).toBeUndefined();
+  });
+
+  it('keeps lines with no last 4 apart when the name has several accounts, with no gaps or warning', () => {
+    const at = (account, last4, date) => ({ statement: { account, ...(last4 ? { accountLast4: last4 } : {}), date } });
+    const accounts = accountsFromDocs([
+      at('Simplii No Fee Chequing', '8956', '2026-10-01'),
+      at('Simplii No Fee Chequing', '1250', '2026-10-02'),
+      at('Simplii chequing', null, '2025-01-05'),
+      at('Simplii No Fee Chequing', null, '2025-06-05'),
+    ], NOW);
+    expect(accounts.map((a) => [a.name, a.last4, a.chargeCount])).toEqual([
+      ['Simplii No Fee Chequing', '1250', 1],
+      ['Simplii No Fee Chequing', '8956', 1],
+      ['Simplii No Fee Chequing, account not known', null, 2],
+    ]);
+    const unknown = accounts.at(-1);
+    expect(unknown).toMatchObject({ kind: 'chequing', accountNotKnown: true, gaps: [], noStatementSince: null, firstDate: '2025-01-05', lastDate: '2025-06-05' });
+  });
+
+  it('leaves a name with no last 4 anywhere as one row', () => {
+    const accounts = accountsFromDocs([line('Amex Cobalt', '2026-10-01'), line('Amex Cobalt', '2026-10-02')], NOW);
+    expect(accounts).toEqual([expect.objectContaining({ name: 'Amex Cobalt', last4: null, chargeCount: 2 })]);
+    expect(accounts[0].accountNotKnown).toBeUndefined();
+  });
+
   it('skips lines with no account or no usable date', () => {
     expect(accountsFromDocs([
       line('', '2026-11-01'),
