@@ -6,6 +6,7 @@
 const { loadAllReceipts, monthStatsFromDocs, topMerchants, countedDate, dateKey, isMonthKey, monthName } = require('./query');
 const { getBudgetStatus } = require('./budget');
 const { pointsFromDocs } = require('./loyalty');
+const { accountsFromDocs } = require('./accounts');
 const { formatMoney, alsoSpentLine, DEFAULT_CURRENCY, currencyOf } = require('./money');
 const { resolveCategory, VALID_CATEGORIES } = require('./categories');
 const { normalizeMerchant } = require('./validate');
@@ -50,6 +51,11 @@ const READ_TOOLS = [
   {
     name: 'get_points',
     description: 'Loyalty points balance per program (PC Optimum, Scene+ and others), from the latest receipt that printed one, with what it is worth at least and points earned in the last six months.',
+    inputSchema: { type: 'object', properties: {}, additionalProperties: false },
+  },
+  {
+    name: 'get_accounts',
+    description: 'Cards and bank accounts seen in imported statements: kind, first and last line dates, months covered, months in between with no lines, number of lines, and the last month seen when nothing has come in since before last month. Account numbers are not stored, so last4 is usually null.',
     inputSchema: { type: 'object', properties: {}, additionalProperties: false },
   },
 ];
@@ -165,11 +171,20 @@ async function points(from) {
   return { text, data: { programs } };
 }
 
+async function accounts(from) {
+  const list = accountsFromDocs(await receiptData(from));
+  const text = list.length
+    ? list.map((a) => `${a.name} (${a.kind}): ${a.firstDate} to ${a.lastDate}, ${a.chargeCount} ${a.chargeCount === 1 ? 'line' : 'lines'}${a.noStatementSince ? `, nothing since ${a.noStatementSince}` : ''}`).join('\n')
+    : 'No imported statements found.';
+  return { text, data: { accounts: list } };
+}
+
 const HANDLERS = {
   get_monthly_spending: monthlySpending,
   search_receipts: searchReceipts,
   get_budget_status: budgetStatus,
   get_points: points,
+  get_accounts: accounts,
 };
 
 // Returns { text, data } for a read tool. Throws invalid-argument for bad input.

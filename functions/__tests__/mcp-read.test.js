@@ -61,7 +61,7 @@ function seedOctober() {
   seed('x', { from: PHONE_B, date: '2026-10-03', total: 777, merchant: 'Someone Else', category: 'Grocery', loyaltyPointsBalance: 999999 });
 }
 
-const READ = ['get_monthly_spending', 'search_receipts', 'get_budget_status', 'get_points'];
+const READ = ['get_monthly_spending', 'search_receipts', 'get_budget_status', 'get_points', 'get_accounts'];
 
 describe('token scopes', () => {
   it('an import token lists and calls only create_receipt', async () => {
@@ -205,6 +205,16 @@ describe('read tools', () => {
     expect(data.programs[0]).toMatchObject({ program: 'PC Optimum', balance: 25000, balanceDate: '2026-10-05', worthAtLeast: 25 });
     expect(content[0].text).toContain('PC Optimum');
     expect(JSON.stringify(data)).not.toContain('999999');
+  });
+
+  it('accounts lists statement accounts for this account only, without line descriptions (RYN-871)', async () => {
+    seed('s1', { date: '2026-10-02', total: 10, merchant: 'Cafe', category: 'Dining', statement: { account: 'Amex Cobalt', date: '2026-10-02', amount: 10, description: 'CAFE SECRET' } });
+    seed('s2', { from: PHONE_B, date: '2026-10-02', total: 10, merchant: 'Cafe', statement: { account: 'Other Person Visa', date: '2026-10-02', amount: 10, description: 'X' } });
+    const token = await mint(PHONE_A, 'read');
+    const { structuredContent: data, content } = (await callTool(token, 'get_accounts')).body.result;
+    expect(data.accounts).toEqual([expect.objectContaining({ name: 'Amex Cobalt', kind: 'credit card', chargeCount: 1 })]);
+    expect(content[0].text).toContain('Amex Cobalt');
+    expect(JSON.stringify(data)).not.toMatch(/CAFE SECRET|Other Person/);
   });
 
   it('each read token sees only its own account', async () => {
