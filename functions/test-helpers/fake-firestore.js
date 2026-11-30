@@ -100,6 +100,10 @@ class FakeCollection {
         if (map.has(id)) { const e = new Error('ALREADY_EXISTS'); e.code = 6; throw e; }
         map.set(id, resolveSentinels(data));
       },
+      update: async (data) => {
+        if (!map.has(id)) { const e = new Error('NOT_FOUND'); e.code = 5; throw e; }
+        map.set(id, resolveSentinels({ ...map.get(id), ...data }));
+      },
       delete: async () => { map.delete(id); },
     };
   }
@@ -149,9 +153,12 @@ function createFakeFirestore() {
     const writes = [];
     return {
       set: (ref, data, opts) => { writes.push(() => ref.set(data, opts)); },
+      update: (ref, data) => { writes.push(() => ref.update(data)); },
+      delete: (ref) => { writes.push(() => ref.delete()); },
       commit: async () => { for (const write of writes) await write(); },
     };
   };
+  db.getAll = (...refs) => Promise.all(refs.map((ref) => ref.get()));
   db.FieldValue = { serverTimestamp: () => SERVER_TIMESTAMP_SENTINEL, delete: () => DELETE_SENTINEL };
   db.Timestamp = { fromMillis: (ms) => makeTimestamp(new Date(ms)) };
   return { db, store };

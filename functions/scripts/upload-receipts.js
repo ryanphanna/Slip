@@ -14,8 +14,8 @@
 const fs = require('fs');
 const { initializeAdminApp } = require('../lib/admin');
 const { validateImport } = require('../lib/import-schema');
-const { isRealDate } = require('../lib/validate');
-const { matchExisting, lineTotalItems } = require('../lib/email-file');
+const { matchExisting } = require('../lib/email-file');
+const { readEntry, readFile } = require('../lib/email-import');
 
 const args = process.argv.slice(2);
 const save = args.includes('--save');
@@ -28,19 +28,8 @@ if (!phone || !/^\+\d{10,15}$/.test(phone) || files.length === 0) {
   process.exit(1);
 }
 
-// Splits one file entry into the create_receipt fields and the email's date.
-function readEntry(entry) {
-  const { emailDate, ...receipt } = entry || {};
-  if (!receipt.source) receipt.source = { client: 'email-file' };
-  if (receipt.schemaVersion === undefined) receipt.schemaVersion = 1;
-  if (receipt.items) receipt.items = lineTotalItems(receipt);
-  const receivedAt = isRealDate(emailDate) ? new Date(`${emailDate}T12:00:00`) : undefined;
-  return { receipt, receivedAt };
-}
-
 function loadFile(file) {
-  const data = JSON.parse(fs.readFileSync(file, 'utf8'));
-  return { receipts: Array.isArray(data.receipts) ? data.receipts : [], skipped: Array.isArray(data.skipped) ? data.skipped : [] };
+  return readFile(JSON.parse(fs.readFileSync(file, 'utf8')));
 }
 
 async function main() {

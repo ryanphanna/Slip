@@ -33,7 +33,8 @@ async function checkTokenRateLimit(from, tokenId) {
 }
 
 // `identity` comes only from the authenticated token ({ from, uid, tokenId }).
-// `options` is for the local upload script only (scripts/upload-receipts.js),
+// `options` is for the local upload scripts only (scripts/upload-receipts.js,
+// import-email-receipts.js, upload-statements.js),
 // never the MCP endpoint: `receivedAt` is when the receipt email arrived, so an
 // old receipt isn't marked as a wrong date; `skipRateLimit` allows a backfill;
 // `skipResendCheck` stops a backfill's repeat charges (the same monthly
