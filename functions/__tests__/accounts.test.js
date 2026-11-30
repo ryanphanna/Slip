@@ -77,6 +77,15 @@ describe('accountsFromDocs (RYN-871)', () => {
     expect(lastFour('Card 12')).toBeNull();
   });
 
+  it('keeps two same-named accounts apart by their saved last 4', () => {
+    const at = (last4, date) => ({ statement: { account: 'Simplii No Fee Chequing', accountLast4: last4, date } });
+    const accounts = accountsFromDocs([at('8956', '2026-10-01'), at('1250', '2026-10-02'), at('8956', '2026-10-03')], NOW);
+    expect(accounts.map((a) => [a.name, a.last4, a.chargeCount])).toEqual([
+      ['Simplii No Fee Chequing', '8956', 2],
+      ['Simplii No Fee Chequing', '1250', 1],
+    ]);
+  });
+
   it('skips lines with no account or no usable date', () => {
     expect(accountsFromDocs([
       line('', '2026-11-01'),

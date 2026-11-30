@@ -136,6 +136,10 @@ function reviewCharges(doc) {
 // Each saved field takes at most one charge, nearest date first. Returns a
 // Map transaction -> { doc, how: 'saved' | 'flagged', signFlipped }.
 // ---------------------------------------------------------------------------
+// A saved charge from a different account with the same label: both sides
+// know their last 4 digits and they differ (RYN-871).
+const otherAccount = (t, charge) => Boolean(t.accountLast4 && charge.accountLast4 && t.accountLast4 !== charge.accountLast4);
+
 function alreadyInSlip(transactions, docs) {
   const saved = [];
   for (const doc of docs) {
@@ -168,7 +172,7 @@ function alreadyInSlip(transactions, docs) {
       // the field of the same purchase made that day.
       const flipped = (s) => (Math.sign(s.amount) !== Math.sign(t.amount) ? 1 : 0);
       const hit = (byAmount.get(Math.round(Math.abs(t.amount) * 100)) || [])
-        .filter((s) => !taken.has(s.index) && fits(t, s, w))
+        .filter((s) => !taken.has(s.index) && !otherAccount(t, s.charge) && fits(t, s, w))
         .sort((a, b) => flipped(a) - flipped(b) || dayGap(a.charge.date, t.date) - dayGap(b.charge.date, t.date))[0];
       if (!hit) continue;
       taken.add(hit.index);
@@ -481,8 +485,43 @@ function assignKeys(transactions, rules = []) {
 }
 
 // The statement field saved on entries and matched receipts.
+// `accountLast4` keeps two accounts with the same label apart (RYN-871);
+// only the last 4 digits, never the full number.
 function statementField(t) {
-  return { account: label(t.account), date: t.date, amount: round2(t.amount), description: String(t.description || lineText(t)).slice(0, 120) };
+  return {
+    account: label(t.account),
+    ...(/^\d{4}$/.test(t.accountLast4 || '') ? { accountLast4: t.accountLast4 } : {}),
+    date: t.date,
+    amount: round2(t.amount),
+    description: String(t.description || lineText(t)).slice(0, 120),
+  };
+}
+
+// Saved statement lines with no accountLast4 that a statement file can now
+// name (RYN-871, scripts/backfill-account-last4.js). Nothing stored on a
+// saved line tells same-named accounts apart (label, key and description
+// carry no digits), so the files decide: each file line finds its saved
+// field the way a re-run does (alreadyInSlip), within the same account label
+// only, and gives it the file's last 4. Every line of a label takes part, so
+// one with no digits still claims its own field. Returns
+// [{ doc, accountLast4, transaction }], one per doc.
+function planLast4Backfill(transactions, docs) {
+  const byLabel = new Map();
+  for (const t of transactions) {
+    const name = label(t.account);
+    if (!byLabel.has(name)) byLabel.set(name, []);
+    byLabel.get(name).push(t);
+  }
+  const fills = [];
+  for (const [name, lines] of byLabel) {
+    if (!lines.some((t) => /^\d{4}$/.test(t.accountLast4 || ''))) continue;
+    const saved = docs.filter((d) => d.statement && label(d.statement.account) === name);
+    for (const [t, hit] of alreadyInSlip(lines, saved)) {
+      if (hit.how !== 'saved' || hit.doc.statement.accountLast4 || !/^\d{4}$/.test(t.accountLast4 || '')) continue;
+      fills.push({ doc: hit.doc, accountLast4: t.accountLast4, transaction: t });
+    }
+  }
+  return fills;
 }
 
 // One importReceipt payload for a charge.
@@ -606,6 +645,7 @@ function recategorize(doc, { rules = [], learned = new Map() } = {}) {
 
 module.exports = {
   REASONS,
+  planLast4Backfill,
   MEDALLION_RENT_MIN,
   reviewCharges,
   freeReceipts,

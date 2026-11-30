@@ -55,7 +55,7 @@ const READ_TOOLS = [
   },
   {
     name: 'get_accounts',
-    description: 'Cards and bank accounts seen in imported statements: kind, first and last line dates, months covered, months in between with no lines, number of lines, and the last month seen when nothing has come in since before last month. Account numbers are not stored, so last4 is usually null.',
+    description: 'Cards and bank accounts seen in imported statements: kind, first and last line dates, months covered, months in between with no lines, number of lines, and the last month seen when nothing has come in since before last month. Only the last 4 digits of an account are kept; last4 is null for lines saved before they were.',
     inputSchema: { type: 'object', properties: {}, additionalProperties: false },
   },
 ];

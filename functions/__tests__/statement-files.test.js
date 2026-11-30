@@ -1,7 +1,7 @@
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const { folderLabel, accountLabel, readStatementFiles } = require('../lib/statement-files');
+const { folderLabel, accountLabel, accountLast4, readStatementFiles } = require('../lib/statement-files');
 
 // Labels as saved in Slip; made-up digits.
 const accounts = {
@@ -17,6 +17,17 @@ describe('account labels', () => {
     expect(folderLabel('/x/amex pretend/a.csv', accounts)).toBe('Amex Pretend');
     expect(folderLabel('/x/Test Chequing 0001/a.pdf', accounts)).toBe('Test No Fee Chequing 0001');
     expect(folderLabel('/x/Somewhere Else/a.csv', accounts)).toBeNull();
+  });
+});
+
+describe('account last 4 (RYN-871)', () => {
+  test('from the label, then a 4-digit file-name prefix, then the folder; exactly 4 digits', () => {
+    expect(accountLast4('/x/Anything/a.pdf', accounts, 'Test No Fee Chequing 0001')).toBe('0001');
+    expect(accountLast4('/x/Anything/0001 2031-01.pdf', {}, 'Test Card')).toBeNull();
+    expect(accountLast4('/x/Anything/0001 2031-01.pdf', accounts, 'Test Card')).toBe('0001');
+    expect(accountLast4('/x/Test Cash Back Visa 0003/2031-01.pdf', accounts, 'Test Cash Back')).toBe('0003');
+    expect(accountLast4('/x/Amex Pretend/a.csv', accounts, 'Amex Pretend')).toBeNull();
+    expect(accountLast4('/x/Card 123456/a.csv', accounts, 'Card')).toBeNull();
   });
 });
 
@@ -45,6 +56,13 @@ describe('readStatementFiles', () => {
       ['unknown-csv', null, null, false],
     ]);
     expect(transactions.find((t) => t.account === 'MBNA Mastercard')).toMatchObject({ amount: 12, kind: 'purchase' });
+    expect(transactions.every((t) => t.accountLast4 === undefined)).toBe(true);
+  });
+
+  test("gives each line its account's last 4 from the folder (RYN-871)", () => {
+    const mbna = write('Card Folder 0004', 'card 2031-02.csv', 'Posted Date,Payee,Address,Amount\n01/20/2031,"PRETEND DINER"," ",-12.00\n');
+    const { transactions } = readStatementFiles([mbna], { accounts });
+    expect(transactions[0]).toMatchObject({ account: 'MBNA Mastercard', accountLast4: '0004' });
   });
 });
 

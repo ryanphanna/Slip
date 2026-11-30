@@ -1,5 +1,6 @@
 const {
   REASONS, MEDALLION_RENT_MIN, ruleProblems, findRule, classify, alreadyInSlip, matchToReceipts, cleanName, learnNames, assignKeys, planEntries,
+  statementField, planLast4Backfill,
 } = require('../lib/statement-import');
 
 // Made-up statement lines and receipts only.
@@ -248,6 +249,54 @@ describe('alreadyInSlip', () => {
   test('a different amount is not the same charge', () => {
     const t = tx({ amount: 10.01 });
     expect(alreadyInSlip([t], [saved({ account: 'Test Card', date: '2025-03-10', amount: 10, description: 'PRETEND STORE' })]).size).toBe(0);
+  });
+});
+
+describe('account last 4 (RYN-871)', () => {
+  const saved = (statement, fields = {}) => receipt({ statement, importSource: { tokenId: 'statement-upload' }, ...fields });
+
+  test('the statement field keeps the last 4 apart from the digit-free label', () => {
+    expect(statementField(tx({ account: 'Test Chequing 0001', accountLast4: '0001' })))
+      .toEqual({ account: 'Test Chequing', accountLast4: '0001', date: '2025-03-10', amount: 10, description: 'PRETEND STORE TORONTO' });
+    expect(statementField(tx({ account: 'Test Card' }))).not.toHaveProperty('accountLast4');
+    expect(statementField(tx({ accountLast4: '123456' }))).not.toHaveProperty('accountLast4');
+  });
+
+  test('a saved field from another account with the same label is not the same charge', () => {
+    const t = tx({ account: 'Test Chequing 0001', accountLast4: '0001', description: 'MONTHLY FEE', amount: 4 });
+    const other = saved({ account: 'Test Chequing', accountLast4: '0002', date: '2025-03-10', amount: 4, description: 'MONTHLY FEE' });
+    const own = saved({ account: 'Test Chequing', accountLast4: '0001', date: '2025-03-10', amount: 4, description: 'MONTHLY FEE' });
+    expect(alreadyInSlip([t], [other]).size).toBe(0);
+    expect(alreadyInSlip([t], [other, own]).get(t).doc).toBe(own);
+    // A field saved before last 4 was kept still counts.
+    const old = saved({ account: 'Test Chequing', date: '2025-03-10', amount: 4, description: 'MONTHLY FEE' });
+    expect(alreadyInSlip([t], [old]).get(t).doc).toBe(old);
+  });
+
+  test("the backfill gives each saved line its own file line's last 4, within the same label only", () => {
+    const a = tx({ account: 'Test Chequing 0001', accountLast4: '0001', description: 'PRETEND GYM', amount: 50, date: '2025-03-02' });
+    const b = tx({ account: 'Test Chequing 0002', accountLast4: '0002', description: 'PRETEND HYDRO', amount: 80, date: '2025-03-02' });
+    const transferOut = tx({ account: 'Test Chequing 0001', accountLast4: '0001', description: 'TRANSFER', amount: 100, date: '2025-03-05' });
+    const transferIn = tx({ account: 'Test Chequing 0002', accountLast4: '0002', description: 'TRANSFER', amount: -100, date: '2025-03-05' });
+    const card = tx({ account: 'Test Card', description: 'PRETEND GYM', amount: 50, date: '2025-03-02' });
+    const docs = [
+      saved({ account: 'Test Chequing', date: '2025-03-02', amount: 50, description: 'PRETEND GYM' }),
+      saved({ account: 'Test Chequing', date: '2025-03-02', amount: 80, description: 'PRETEND HYDRO' }),
+      saved({ account: 'Test Chequing', date: '2025-03-05', amount: -100, description: 'TRANSFER' }),
+      saved({ account: 'Test Chequing', date: '2025-03-05', amount: 100, description: 'TRANSFER' }),
+      saved({ account: 'Test Chequing', accountLast4: '0001', date: '2025-03-09', amount: 5, description: 'DONE' }),
+      saved({ account: 'Test Card', date: '2025-03-02', amount: 50, description: 'PRETEND GYM' }),
+      receipt({ merchant: 'No statement' }),
+    ];
+    const fills = planLast4Backfill([a, b, transferOut, transferIn, card], docs);
+    const byDoc = new Map(fills.map((f) => [f.doc, f.accountLast4]));
+    expect(byDoc.get(docs[0])).toBe('0001');
+    expect(byDoc.get(docs[1])).toBe('0002');
+    expect(byDoc.get(docs[2])).toBe('0002');
+    expect(byDoc.get(docs[3])).toBe('0001');
+    expect(byDoc.has(docs[4])).toBe(false); // already has it
+    expect(byDoc.has(docs[5])).toBe(false); // a label with no digits anywhere
+    expect(fills).toHaveLength(4);
   });
 });
 

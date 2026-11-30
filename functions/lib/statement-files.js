@@ -78,6 +78,16 @@ function folderLabel(file, accounts) {
 // File-name prefix first (as before), then the folder.
 const accountLabel = (file, accounts) => prefixLabel(file, accounts) || folderLabel(file, accounts);
 
+// The account's last 4 digits (RYN-871), so two accounts with the same name
+// stay apart once saved: from the label ("Simplii No Fee Chequing 8956"), a
+// 4-digit file-name prefix ("5331 2026-11.pdf") or the folder ("Simplii Cash
+// Back Visa 5331/"). Only exactly 4 digits count; null when none says.
+function accountLast4(file, accounts, label) {
+  const four = (text) => (String(text || '').match(/(?:^|\s)(\d{4})$/) || [])[1] || null;
+  const prefix = Object.keys(accounts || {}).find((key) => path.basename(file).startsWith(`${key} `));
+  return four(label) || (prefix && /^\d{4}$/.test(prefix) ? prefix : null) || four(path.basename(path.dirname(file)));
+}
+
 // Reads one file. `accounts` maps a file-name prefix to a label. CSVs name no
 // account, so they need one; with `labelPdfs`, a PDF's prefix label also
 // wins over the label read from its text.
@@ -153,6 +163,8 @@ function readStatementFiles(files, options = {}) {
     entry.file = path.basename(file).replace(/^\d+ - /, ''); // drop the account-digit prefix
     inventory.push(entry);
     if (!transactions) continue;
+    const last4 = accountLast4(file, options.accounts, entry.account);
+    if (last4) [...transactions, ...(parts || []).flatMap((p) => p.transactions)].forEach((t) => { t.accountLast4 = last4; });
     const dates = transactions.map((t) => t.date).filter(Boolean).sort();
     entry.dateRange = dates.length ? { from: dates[0], to: dates[dates.length - 1] } : null;
     entry.parsed = true;
@@ -208,4 +220,4 @@ function readStatementFiles(files, options = {}) {
   return { inventory, uniqueSources, duplicateFiles, transactions, dropped };
 }
 
-module.exports = { listFiles, readStatementFiles, folderLabel, accountLabel, monthsBetween, monthOf };
+module.exports = { listFiles, readStatementFiles, folderLabel, accountLabel, accountLast4, monthsBetween, monthOf };

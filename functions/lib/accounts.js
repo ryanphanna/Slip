@@ -4,9 +4,11 @@
 // to. Grouped by that account label; months come from the statement line's
 // date, so a month where every charge matched a receipt still counts.
 //
-// The import saves labels without account digits (statement-import `label`),
-// so last 4 is only filled when a label still carries 4 digits, and two
-// accounts that differ only by their digits show as one.
+// The import saves labels without account digits (statement-import `label`)
+// and the last 4 apart as `statement.accountLast4`, so accounts group by
+// name and last 4: "Simplii No Fee Chequing" 8956 and 1250 stay two rows.
+// Lines saved before last 4 was kept have none until the backfill fills it
+// (scripts/backfill-account-last4.js).
 const { dateKey, isMonthKey, shiftMonthKey } = require('./query');
 
 const DAY = /^\d{4}-\d{2}-\d{2}$/;
@@ -42,21 +44,25 @@ function accountsFromDocs(docs, now = new Date()) {
     const account = typeof doc?.statement?.account === 'string' ? doc.statement.account.trim() : '';
     const date = doc?.statement?.date;
     if (!account || typeof date !== 'string' || !DAY.test(date)) continue;
-    const row = byAccount.get(account) || { account, dates: [], months: new Set() };
+    const saved = doc.statement.accountLast4;
+    const last4 = typeof saved === 'string' && /^\d{4}$/.test(saved) ? saved : lastFour(account);
+    const name = displayName(account) || account;
+    const key = `${name}|${last4 || ''}`;
+    const row = byAccount.get(key) || { account, name, last4, dates: [], months: new Set() };
     row.dates.push(date);
     row.months.add(date.slice(0, 7));
-    byAccount.set(account, row);
+    byAccount.set(key, row);
   }
   const lastMonth = shiftMonthKey(dateKey(now).slice(0, 7), -1);
-  return [...byAccount.values()].map(({ account, dates, months }) => {
+  return [...byAccount.values()].map(({ account, name, last4, dates, months }) => {
     dates.sort();
     const covered = [...months].filter(isMonthKey).sort();
     const first = covered[0];
     const last = covered.at(-1);
     return {
-      name: displayName(account) || account,
+      name,
       kind: accountKind(account),
-      last4: lastFour(account),
+      last4,
       firstDate: dates[0],
       lastDate: dates.at(-1),
       months: covered,
@@ -64,7 +70,7 @@ function accountsFromDocs(docs, now = new Date()) {
       chargeCount: dates.length,
       noStatementSince: last < lastMonth ? last : null,
     };
-  }).sort((a, b) => b.lastDate.localeCompare(a.lastDate) || a.name.localeCompare(b.name));
+  }).sort((a, b) => b.lastDate.localeCompare(a.lastDate) || a.name.localeCompare(b.name) || String(a.last4).localeCompare(String(b.last4)));
 }
 
 module.exports = { accountsFromDocs, accountKind, lastFour };
