@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import AlsoSpent from '../components/AlsoSpent.jsx';
 import CategoryBar from '../components/CategoryBar.jsx';
 import { call } from '../firebase.js';
-import { countLabel, formatListDate, formatMoney } from '../format.js';
+import { accountGapsLabel, countLabel, formatListDate, formatMoney, monthLabel } from '../format.js';
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
@@ -76,6 +76,41 @@ function Subscriptions({ version }) {
   </article>;
 }
 
+// Cards and bank accounts seen in imported statements (RYN-871), with the
+// dates each covers. Flags one with nothing since before last month.
+function Accounts({ version }) {
+  const [accounts, setAccounts] = useState(null);
+  const [error, setError] = useState('');
+
+  useEffect(() => {
+    let current = true;
+    call('getAccounts')
+      .then((data) => { if (current) setAccounts(data.accounts || []); })
+      .catch((err) => { if (current) setError(err.message || 'Could not load cards and accounts.'); });
+    return () => { current = false; };
+  }, [version]);
+
+  if (error) return <p className="error">{error}</p>;
+  if (!accounts) return null;
+  return <article className="card section-card">
+    <h3>Cards &amp; accounts</h3>
+    {accounts.length === 0
+      ? <p className="muted">No statements imported yet.</p>
+      : <ul className="recap-stores">{accounts.map((a) => {
+        const gaps = accountGapsLabel(a.gaps);
+        return <li key={`${a.name} ${a.last4 || ''}`}>
+          <span className="recap-store-name">
+            {a.name}{a.last4 && <span className="muted"> ····{a.last4}</span>}
+            <small className="muted">{a.kind === 'chequing' ? 'Chequing' : 'Credit card'} · {formatListDate(a.firstDate)} to {formatListDate(a.lastDate)}</small>
+            {gaps && <small className="muted">{gaps}</small>}
+            {a.noStatementSince && <small className="budget-over">No statement since {monthLabel(a.noStatementSince)}</small>}
+          </span>
+          <span className="muted">{countLabel(a.chargeCount, 'charge')}</span>
+        </li>;
+      })}</ul>}
+  </article>;
+}
+
 // A year of spending (RYN-869): the total, each month, categories and top
 // stores, by the date printed on each receipt. CAD only, like the recap.
 export default function SpendingView({ version }) {
@@ -128,5 +163,6 @@ export default function SpendingView({ version }) {
     </article>}
 
     <Subscriptions version={version} />
+    <Accounts version={version} />
   </section>;
 }

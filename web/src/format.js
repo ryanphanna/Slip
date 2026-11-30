@@ -76,6 +76,22 @@ export function formatListDate(value) {
   return date.getFullYear() === new Date().getFullYear() ? full.replace(/, \d{4}$/, '') : full;
 }
 
+const SHORT_MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+
+// "2026-10" -> "Oct 2026".
+export function monthLabel(monthKey) {
+  const [year, month] = String(monthKey || '').split('-').map(Number);
+  return SHORT_MONTHS[month - 1] ? `${SHORT_MONTHS[month - 1]} ${year}` : String(monthKey || '');
+}
+
+// One account's months with no statement lines, for the Cards & accounts
+// list (RYN-871): "No charges in Aug 2026", "No charges in 3 months between Jan 2026 and Mar 2026".
+export function accountGapsLabel(gaps) {
+  if (!Array.isArray(gaps) || gaps.length === 0) return '';
+  if (gaps.length <= 2) return `No charges in ${gaps.map(monthLabel).join(' or ')}`;
+  return `No charges in ${gaps.length} months between ${monthLabel(gaps[0])} and ${monthLabel(gaps.at(-1))}`;
+}
+
 export function failureDate(createdAt) {
   const seconds = createdAt?.seconds ?? createdAt?._seconds;
   return createdAt?.toDate?.() || (seconds ? new Date(seconds * 1000) : null);

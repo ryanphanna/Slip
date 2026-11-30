@@ -302,6 +302,7 @@ exports.getMonthlyRecap = callable(webApi.getMonthlyRecap);
 exports.setCategoryBudget = callable(webApi.setCategoryBudget);
 exports.getYearSummary = callable(webApi.getYearSummary);
 exports.getSubscriptions = callable(webApi.getSubscriptions);
+exports.getAccounts = callable(webApi.getAccounts);
 exports.getPoints = callable(webApi.getPoints);
 exports.getProcessingFailureImageUrls = callable(webApi.getProcessingFailureImageUrls);
 // Gemini parsing can take up to GEMINI_TIMEOUT_MS per attempt; keep well above the

@@ -10,6 +10,7 @@ const { downloadImage } = require('./image-store');
 const importTokens = require('./import-tokens');
 const { monthStatsFromDocs, loadAllReceipts, isMonthKey, shiftMonthKey, topMerchants, yearStatsFromDocs, spendingYears, subscriptionsFromDocs } = require('./query');
 const { pointsFromDocs } = require('./loyalty');
+const { accountsFromDocs } = require('./accounts');
 const { removeReceipt } = require('./receipt-delete');
 const { invalidArgument, resourceExhausted } = require('./errors');
 const { merchantKey } = require('./merchant-key');
@@ -260,6 +261,13 @@ async function getSubscriptions(request) {
   return subscriptionsFromDocs((await loadAllReceipts(phone)).map((doc) => doc.data()));
 }
 
+// The cards and bank accounts seen in the caller's imported statements
+// (RYN-871), with the months each covers and the months with no lines.
+async function getAccounts(request) {
+  const { phone } = requireAuth(request);
+  return { accounts: accountsFromDocs((await loadAllReceipts(phone)).map((doc) => doc.data())) };
+}
+
 // Sets or changes one of the caller's category budgets, the same as the
 // BUDGET text (RYN-866). 0 removes it.
 async function setCategoryBudget(request) {
@@ -399,6 +407,7 @@ module.exports = {
   setCategoryBudget,
   getYearSummary,
   getSubscriptions,
+  getAccounts,
   getPoints,
   getProcessingFailureImageUrls,
   listItems,

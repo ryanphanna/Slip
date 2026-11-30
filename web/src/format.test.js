@@ -4,7 +4,7 @@
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 import { test } from 'node:test';
-import { CATEGORIES, CHECK_FIELDS, SPENDING_CATEGORIES, budgetLabel, dateReadAs, flagReasons, isFlagged, localToday, manualPurchase, statementCharge } from './format.js';
+import { accountGapsLabel, monthLabel, CATEGORIES, CHECK_FIELDS, SPENDING_CATEGORIES, budgetLabel, dateReadAs, flagReasons, isFlagged, localToday, manualPurchase, statementCharge } from './format.js';
 
 const require = createRequire(import.meta.url);
 const server = {
@@ -76,4 +76,13 @@ test('manualPurchase trims the form and leaves out an empty note (RYN-870)', () 
 
 test('localToday is the device\'s calendar date', () => {
   assert.equal(localToday(new Date(2026, 0, 5, 23, 30)), '2026-01-05');
+});
+
+test('monthLabel and accountGapsLabel name the months an account had no charges (RYN-871)', () => {
+  assert.equal(monthLabel('2026-10'), 'Oct 2026');
+  assert.equal(monthLabel('2026-01'), 'Jan 2026');
+  assert.equal(accountGapsLabel([]), '');
+  assert.equal(accountGapsLabel(['2026-08']), 'No charges in Aug 2026');
+  assert.equal(accountGapsLabel(['2025-12', '2026-02']), 'No charges in Dec 2025 or Feb 2026');
+  assert.equal(accountGapsLabel(['2026-01', '2026-02', '2026-05']), 'No charges in 3 months between Jan 2026 and May 2026');
 });
