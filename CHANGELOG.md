@@ -22,6 +22,7 @@ All notable changes to this project will be documented in this file.
 - **Explain this charge notes remember what they answered**: each note is saved with the flags it was about, so the note still makes sense after the flags change. Notes are still acted on later, not automatically. (RYN-868)
 
 ### Fixed
+- **Statement imports used up the daily receipt limit**: charges saved from a statement and receipts added by an AI assistant counted toward the 100-a-day and 25-an-hour texting limits, so a big statement import blocked texting receipts for a day. Now only receipts you text or enter yourself count; AI imports keep their own per-token limit.
 - **Receipt texts could stall after Slip answered Twilio**: reading a texted receipt ran after the webhook had replied, when the server may slow it to a crawl. Each text is now saved first and read by its own worker, so it always finishes, and Twilio still gets its answer within seconds. (RYN-112)
 - **Laundry top-ups filed as rent**: a Medallion charge under $100 from a statement is a laundry-card top-up, so it now files as Home: Laundry even when a saved rule says Medallion is rent.
 - **Statement re-runs kept finding the same charges**: when several same-amount charges sat near one receipt, only the first was recorded on its review mark, so every later import offered the rest again. The mark now keeps all of them, and a receipt waiting for review is no longer linked to a different charge; a later charge that may be it joins its mark instead of being added. (RYN-902)

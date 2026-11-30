@@ -186,9 +186,9 @@ describe('findPossibleDuplicate', () => {
 });
 
 describe('checkRateLimit', () => {
-  function seedReceipt(from, createdAtDate) {
+  function seedReceipt(from, createdAtDate, extra = {}) {
     const map = fake.store.receipts || (fake.store.receipts = new Map());
-    map.set(`r-${map.size}`, { from, createdAt: { toDate: () => createdAtDate, toMillis: () => createdAtDate.getTime() } });
+    map.set(`r-${map.size}`, { from, createdAt: { toDate: () => createdAtDate, toMillis: () => createdAtDate.getTime() }, ...extra });
   }
 
   it('allows a sender under both limits', async () => {
@@ -205,5 +205,19 @@ describe('checkRateLimit', () => {
     const twoHoursAgo = new Date(Date.now() - 2 * 60 * 60 * 1000);
     for (let i = 0; i < 100; i++) seedReceipt('+1', twoHoursAgo);
     expect(await checkRateLimit('+1')).toEqual({ exceeded: true, reason: 'daily' });
+  });
+
+  it('does not count statement entries or AI-assistant imports', async () => {
+    const twoHoursAgo = new Date(Date.now() - 2 * 60 * 60 * 1000);
+    for (let i = 0; i < 150; i++) seedReceipt('+1', twoHoursAgo, { importSource: { tokenId: 'statement-upload', client: 'statement' } });
+    for (let i = 0; i < 30; i++) seedReceipt('+1', new Date(), { importSource: { tokenId: 'tok-1', client: 'claude' } });
+    for (let i = 0; i < 5; i++) seedReceipt('+1', new Date());
+    expect(await checkRateLimit('+1')).toEqual({ exceeded: false });
+  });
+
+  it('still counts texted receipts alongside statement entries', async () => {
+    for (let i = 0; i < 50; i++) seedReceipt('+1', new Date(), { importSource: { tokenId: 'statement-upload', client: 'statement' } });
+    for (let i = 0; i < 25; i++) seedReceipt('+1', new Date(), { source: 'sms' });
+    expect(await checkRateLimit('+1')).toEqual({ exceeded: true, reason: 'hourly' });
   });
 });

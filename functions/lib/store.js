@@ -2,6 +2,7 @@ const admin = require('firebase-admin');
 const config = require('./config');
 const { merchantKey } = require('./merchant-key');
 const { ownerUidFor } = require('./owner-uid');
+const { isStatementEntry } = require('./statement-entry');
 
 function countRecentReceipts(snapshotDocs, from, oneHourAgo, limit) {
   let recentCount = 0;
@@ -27,6 +28,14 @@ async function isMessageProcessed(messageSid) {
   return !snapshot.empty;
 }
 
+// Only receipts the person sent or entered count toward the texting limits:
+// statement entries and AI-assistant imports carry `importSource` (imports have
+// their own per-token limit), and a statement upload can save hundreds at once.
+function countsTowardRateLimit(doc) {
+  const data = doc.data() || {};
+  return !data.importSource && !isStatementEntry(data);
+}
+
 async function checkRateLimit(from) {
   const db = admin.firestore();
   const oneHourAgo = new Date(Date.now() - config.RATE_LIMIT_WINDOW_MS);
@@ -37,13 +46,14 @@ async function checkRateLimit(from) {
     .where('createdAt', '>=', twentyFourHoursAgo)
     .get();
 
-  const dailyCount = snapshot.size;
+  const sent = snapshot.docs.filter(countsTowardRateLimit);
+  const dailyCount = sent.length;
   if (dailyCount >= config.RATE_LIMIT_PER_DAY) {
     return { exceeded: true, reason: 'daily' };
   }
 
   let hourlyCount = 0;
-  for (const doc of snapshot.docs) {
+  for (const doc of sent) {
     const createdAt = doc.get('createdAt')?.toDate?.();
     if (createdAt && createdAt >= oneHourAgo) {
       hourlyCount++;
