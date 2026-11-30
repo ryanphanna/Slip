@@ -5,8 +5,12 @@ jest.mock('firebase-admin', () => ({ firestore: jest.fn(), storage: jest.fn(), a
 const admin = require('firebase-admin');
 const { importReceipt } = require('../lib/import-receipt');
 const {
-  readEntry, readFile, loadState, planImport, summarize, reportCsv, saveRow, claimId, payloadHash,
+  readEntry, readFile, loadState, planImport, summarize, reportCsv, differencesCsv, saveRow, claimId, payloadHash,
 } = require('../lib/email-import');
+const {
+  alreadyInSlip, matchToReceipts, freeReceipts, planEntries, classify,
+} = require('../lib/statement-import');
+const { isStatementEntry } = require('../lib/statement-entry');
 
 const PHONE = '+14165551111';
 
@@ -84,6 +88,24 @@ describe('planImport', () => {
     expect(rows[0]).toMatchObject({ decision: 'already-in-slip', matchKind: 'import (hark)', note: 'saved receipt differs: total' });
   });
 
+  test('only total and date differences go to the differences CSV', () => {
+    const a = raw({ idempotencyKey: 'key-dddddddd', total: 50, date: '2026-10-14', merchant: 'NoFrills' });
+    const rows = planImport(entries(a), { docs: [texted({ type: 'purchase', category: 'Grocery', importSource: { client: 'hark' } })], claims: new Map([['key-dddddddd', { receiptId: 't1', payloadHash: 'other' }]]) });
+    const csv = differencesCsv(rows).trim().split('\n');
+    expect(csv.slice(1).map((line) => line.split(',').slice(3, 7))).toEqual([['date', '2026-10-15', '2026-10-14', 't1'], ['total', '46.92', '50', 't1']]);
+  });
+
+  test('a receipt loaded earlier from another email read is skipped, not saved', () => {
+    const docs = [texted({ importSource: { client: 'instinct', tokenId: 'local-upload' } })];
+    const rows = planImport(entries(raw({ merchant: 'No Frills', date: '2026-10-16' })), { docs });
+    expect(rows[0]).toMatchObject({ decision: 'skipped-loaded', matchId: 't1', matchKind: 'import (instinct)' });
+  });
+
+  test('a purchase is not a duplicate of a texted refund of the same amount', () => {
+    const rows = planImport(entries(raw({ merchant: 'Simons', total: 79 })), { docs: [texted({ merchant: 'Simons', merchantKey: 'simons', total: -79, type: 'refund' })] });
+    expect(rows[0].decision).toBe('new');
+  });
+
   test('a texted receipt under another spelling a day apart is a possible duplicate', () => {
     const rows = planImport(entries(raw({ merchant: 'NO FRILLS #3120', date: '2026-10-16' })), { docs: [texted()] });
     expect(rows[0]).toMatchObject({ decision: 'possible-duplicate', matchId: 't1', matchKind: 'texted or photo' });
@@ -105,6 +127,12 @@ describe('planImport', () => {
   test('transfers and income entries are never linked', () => {
     const rows = planImport(entries(raw({ merchant: 'Jimmy\'s Coffee', date: '2026-09-19', total: 9.06 })), { docs: [stmtEntry({ category: 'Transfer', merchant: 'Card payment', merchantKey: 'card payment' })] });
     expect(rows[0].decision).toBe('new');
+  });
+
+  test('a charge matching on amount and date alone is marked, not linked', () => {
+    const docs = [stmtEntry({ merchant: 'Medallion', merchantKey: 'medallion', category: 'Home', statement: { account: 'Simplii No Fee Chequing', date: '2023-12-01', amount: 1348.49, description: 'Medallion-135Rose' }, date: '2023-12-01', total: 1348.49 })];
+    const rows = planImport(entries(raw({ merchant: 'Rent', date: '2023-12-01', total: 1348.49, category: 'Home' })), { docs });
+    expect(rows[0]).toMatchObject({ decision: 'possible-duplicate', matchId: 's1', matchKind: 'statement charge' });
   });
 
   test('same store with a different amount is an unclear charge: possible duplicate, not linked', () => {
@@ -168,6 +196,23 @@ describe('saveRow (through importReceipt)', () => {
     expect(docs).toHaveLength(1);
     expect(docs[0]).toMatchObject({ merchant: 'Jimmy\'s Coffee', statement: entry.statement, importSource: { client: 'outlook-file', tokenId: 'local-upload' } });
     expect(docs[0].possibleDuplicate).toBeUndefined();
+  });
+
+  test('after a link, a statement import re-run over the same charge adds and links nothing', async () => {
+    const { id, ...entry } = stmtEntry();
+    fake.store.receipts = new Map([[id, entry], ['t2', texted({ id: undefined, merchant: 'Loblaws', merchantKey: 'loblaws', total: 9.06, date: '2026-09-20' })]]);
+    await run(entries(raw({ merchant: 'Jimmy\'s Coffee', date: '2026-09-19', total: 9.06, category: 'Takeout/Dining' })));
+    // The statement file's line, as lib/statement-files reads it.
+    const line = { account: 'Amex Cobalt 1234', date: '2026-09-19', postedDate: '2026-09-20', amount: 9.06, description: 'JIMMY\'S COFFEE TORONTO', kind: 'purchase' };
+    line.bucket = classify(line);
+    const docs = saved();
+    const inSlip = alreadyInSlip([line], docs);
+    expect(inSlip.get(line)).toMatchObject({ how: 'saved', doc: { merchant: 'Jimmy\'s Coffee', importSource: { client: 'outlook-file' } } });
+    const real = docs.filter((d) => !isStatementEntry(d));
+    const open = [line].filter((t) => !inSlip.has(t));
+    const { matches, unclear } = matchToReceipts(open, freeReceipts(real), { guardReceipts: real });
+    const { entries: added } = planEntries([line], { docs, matches, unclear });
+    expect([open, matches, unclear, added]).toEqual([[], [], [], []]);
   });
 
   test('a possible duplicate is saved and marked; a re-run finds every key already in Slip', async () => {

@@ -24,6 +24,11 @@ describe('matchExisting', () => {
     expect(matchExisting([{ merchant: 'Apple', date: '2026-08-29', total: 14.68, currency: 'CAD' }], existing).size).toBe(0);
   });
 
+  it('does not match a purchase with a refund of the same amount', () => {
+    expect(matchExisting([{ merchant: 'Simons', date: '2026-06-24', total: 79, currency: 'CAD', type: 'purchase' }], existing).size).toBe(0);
+    expect(matchExisting([{ merchant: 'Simons', date: '2026-06-24', total: -79, currency: 'CAD', type: 'refund' }], existing).size).toBe(1);
+  });
+
   it('does not match another currency', () => {
     expect(matchExisting([{ merchant: 'Wingstop', date: '2026-07-17', total: 21.8, currency: 'USD' }], existing).size).toBe(0);
   });

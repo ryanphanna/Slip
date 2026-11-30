@@ -8,10 +8,13 @@
 // saved from a card statement (a statement entry, no receipt behind it) would
 // be counted twice, and a receipt already texted in under another store
 // spelling or a day apart would not be noticed. So before saving:
-//   - a receipt matching a statement entry's charge (lib/statement-import's
-//     matchToReceipts, as a statement import links charges to receipts)
-//     takes over that charge: it gets the entry's `statement` field and the
-//     entry is removed
+//   - a receipt matching a statement entry's charge by amount and store
+//     (lib/statement-import's matchToReceipts, as a statement import links
+//     charges to receipts) takes over that charge: it gets the entry's
+//     `statement` field, so a statement re-run sees the charge as linked,
+//     and the entry is removed
+//   - a receipt that looks like one loaded earlier from an email under
+//     another key is skipped
 //   - a receipt that looks like one already in Slip (texted, photo, or an
 //     earlier import), or like an unclear statement charge, is saved marked
 //     as a possible duplicate of it, for the person to check
@@ -33,7 +36,11 @@ const claimId = (from, key) => `${sha(from).slice(0, 24)}_${sha(key)}`;
 // The payload hash importReceipt stores on a claim.
 const payloadHash = (payload) => sha(canonical({ ...payload, idempotencyKey: undefined }));
 
-const DECISIONS = ['invalid', 'already-in-slip', 'link-statement', 'possible-duplicate', 'new'];
+const DECISIONS = ['invalid', 'already-in-slip', 'skipped-loaded', 'link-statement', 'possible-duplicate', 'new'];
+
+// A receipt saved by an earlier import (an email file or an AI assistant),
+// not a statement entry and not texted in.
+const emailLoaded = (doc) => Boolean(doc.importSource) && !isStatementEntry(doc);
 
 // One file entry as a create_receipt payload, plus when the email arrived (so
 // an old receipt isn't marked as a wrong date). `client` replaces
@@ -100,6 +107,9 @@ const sameValue = (field, a, b) => (field === 'merchant'
   ? merchantKey(a || '') === merchantKey(b || '')
   : field === 'total' ? Math.abs(Number(a) - Number(b)) < 0.005 : (a ?? null) === (b ?? null));
 
+// Decisions --save saves.
+const SAVED = ['link-statement', 'possible-duplicate', 'new'];
+
 const sameExact = (a, b) => a.merchantKey === b.merchantKey && a.total === b.total && a.date === b.date;
 
 // Decides each entry (from readEntry, with `file` and `index`), in order.
@@ -144,6 +154,8 @@ function planImport(entries, { docs = [], claims = new Map() } = {}) {
       // that change spending are named; the saved receipt is left as it is.
       const differs = doc ? KEY_FIELDS.filter((field) => !sameValue(field, doc[field], row.normalized[field])) : [];
       notes.push(differs.length ? `saved receipt differs: ${differs.join(', ')}` : 'saved receipt differs in other details');
+      row.differences = differs.filter((field) => field === 'total' || field === 'date')
+        .map((field) => ({ field, slip: doc[field], file: row.normalized[field] }));
     }
     row.note = notes.join('; ');
   }
@@ -151,6 +163,8 @@ function planImport(entries, { docs = [], claims = new Map() } = {}) {
   // 3. Looks like a receipt already in Slip: the same amount and currency, a
   // shared store word and at most 2 days apart (lib/email-file), or the AI
   // import's own possible-duplicate rule (same store key, amount and date).
+  // One loaded earlier from an email under another key is that email read
+  // again: skipped. One texted in is saved and marked.
   const open = () => rows.filter((row) => !row.decision);
   {
     const list = open();
@@ -158,7 +172,7 @@ function planImport(entries, { docs = [], claims = new Map() } = {}) {
     list.forEach((row, index) => {
       const doc = fuzzy.get(index) || real.find((d) => sameExact(d, row.normalized));
       if (!doc) return;
-      row.decision = 'possible-duplicate';
+      row.decision = emailLoaded(doc) ? 'skipped-loaded' : 'possible-duplicate';
       row.matchId = doc.id;
       row.matchKind = kindOf(doc);
       row.note = `${doc.date} ${doc.merchant} ${doc.total}`;
@@ -166,7 +180,8 @@ function planImport(entries, { docs = [], claims = new Map() } = {}) {
   }
 
   // 4. A card or bank charge saved from a statement with no receipt: link it,
-  // the way a statement import links a charge to a receipt.
+  // the way a statement import links a charge to a receipt, but only when the
+  // store name matches too. A match on amount and date alone is marked.
   {
     const list = open();
     const receipts = list.map((row, index) => ({ ...row.normalized, id: String(index).padStart(6, '0') }));
@@ -175,11 +190,18 @@ function planImport(entries, { docs = [], claims = new Map() } = {}) {
     const rowOf = (receipt) => list[Number(receipt.id)];
     for (const m of matches) {
       const row = rowOf(m.receipt);
+      if (m.how !== 'store') {
+        row.decision = 'possible-duplicate';
+        row.matchId = m.transaction.doc.id;
+        row.matchKind = 'statement charge';
+        row.note = `same amount, store name differs: ${m.transaction.date} ${m.transaction.description} ${m.transaction.amount}`;
+        continue;
+      }
       row.decision = 'link-statement';
       row.matchId = m.transaction.doc.id;
       row.matchKind = 'statement charge';
       row.statement = m.transaction.doc.statement;
-      row.note = `${m.transaction.date} ${m.transaction.description} ${m.transaction.amount}${m.how === 'amount' ? ' (amount only)' : ''}`;
+      row.note = `${m.transaction.date} ${m.transaction.description} ${m.transaction.amount}`;
     }
     for (const u of unclear) {
       const row = rowOf(u.receipt);
@@ -196,7 +218,7 @@ function planImport(entries, { docs = [], claims = new Map() } = {}) {
   // entry not linked above.
   const saving = [];
   for (const row of rows) {
-    if (row.decision === 'invalid' || row.decision === 'already-in-slip') continue;
+    if (!SAVED.includes(row.decision) && row.decision) continue;
     const twin = saving.find((other) => sameExact(other.normalized, row.normalized));
     if (!row.decision) {
       const entry = statementEntries.find((d) => sameExact(d, row.normalized));
@@ -247,6 +269,15 @@ const csvCell = (value) => {
   return /[",\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
 };
 
+// Earlier imports of the same email whose amount or date differs from the
+// file: Slip's value next to the file's. Nothing is changed.
+function differencesCsv(rows) {
+  const header = ['file', 'entry', 'merchant', 'field', 'slipValue', 'fileValue', 'receiptId', 'savedBy', 'idempotencyKey'];
+  const lines = rows.flatMap((row) => (row.differences || []).map((d) => [row.entry.file, row.entry.index + 1, row.entry.receipt.merchant, d.field, d.slip, d.file, row.matchId, row.matchKind, row.entry.receipt.idempotencyKey]
+    .map(csvCell).join(',')));
+  return `${[header.join(','), ...lines].join('\n')}\n`;
+}
+
 function reportCsv(rows) {
   const header = ['file', 'entry', 'date', 'merchant', 'total', 'currency', 'decision', 'matchedDocId', 'matchedKind', 'note', 'idempotencyKey'];
   const lines = rows.map((row) => {
@@ -296,4 +327,4 @@ async function saveRow(db, identity, row, { importReceipt, savedByKey = new Map(
   return { status: 'saved', receiptId: result.receiptId };
 }
 
-module.exports = { readEntry, readFile, loadState, planImport, summarize, reportCsv, saveRow, claimId, payloadHash, DECISIONS };
+module.exports = { readEntry, readFile, loadState, planImport, summarize, reportCsv, differencesCsv, saveRow, claimId, payloadHash, DECISIONS, SAVED };

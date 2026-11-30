@@ -7,9 +7,13 @@ const { sameStore } = require('./store-match');
 const DAY_MS = 86400000;
 const dayGap = (a, b) => Math.abs(Date.parse(`${a}T00:00:00Z`) - Date.parse(`${b}T00:00:00Z`)) / DAY_MS;
 
+// A refund's amount as money back, whichever sign the file used: Slip saves
+// refunds negative, a file may write them positive with type refund.
+const signedTotal = (r) => (r.type === 'refund' || r.total < 0 ? -1 : 1) * Math.abs(r.total);
+
 // Receipts in the file that are already in Slip (texted in, or imported
 // another way), where Slip's own duplicate check needs the exact store
-// spelling and date. A match is the same amount and currency, a store name
+// spelling and date. A match is the same amount (a purchase never matches a refund) and currency, a store name
 // sharing a word, and a date at most `maxDays` apart. Each existing receipt
 // matches at most one file receipt, same-day matches first, so two real
 // identical coffees two days apart are not both dropped. Returns a Map of
@@ -22,7 +26,7 @@ function matchExisting(receipts, existing, { maxDays = 2 } = {}) {
     receipts.forEach((receipt, index) => {
       if (matches.has(index) || !receipt.date || typeof receipt.total !== 'number') return;
       const found = candidates.find((doc) => !claimed.has(doc.id)
-        && Math.abs(Math.abs(doc.total) - Math.abs(receipt.total)) < 0.005
+        && Math.abs(signedTotal(doc) - signedTotal(receipt)) < 0.005
         && (doc.currency || 'CAD') === (receipt.currency || 'CAD')
         && dayGap(doc.date, receipt.date) <= pass
         && sameStore(doc.merchant, receipt.merchant));
