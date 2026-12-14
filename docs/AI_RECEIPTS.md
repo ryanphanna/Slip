@@ -97,3 +97,5 @@ Apps that can't send a token separately, like a claude.ai custom connector, use 
 ## Looking up spending
 
 A "Read only" token from the same Settings card, on the same server address, gives the assistant four lookup tools instead: `get_monthly_spending` (one month by category, `month` as `YYYY-MM`), `search_receipts` (text, date range, category, at most 50), `get_budget_status` and `get_points`. They use the same numbers as the web app and texts. A read-only token can't save receipts, and an add-receipts token can't read them.
+
+A "Read and add" token (the one for your own Claude) gets both sets on one connection: the lookup tools and `create_receipt`. Saving keeps the same per-token rate limit and idempotency as an add-receipts token, so one claude.ai connector covers both jobs.

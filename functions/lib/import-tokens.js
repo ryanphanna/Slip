@@ -4,12 +4,16 @@ const { isAllowed } = require('./allowlist');
 const { invalidArgument, notFound } = require('./errors');
 
 const TOKEN_PREFIX = 'slip_pat_';
-// Import tokens can only add receipts; read tokens can only look them up.
+// Import tokens can only add receipts; read tokens can only look them up;
+// read-and-add tokens (for your own assistant) can do both.
 // Token docs from before scopes existed have `receipts:write` (or nothing),
 // which both mean import. Any other stored value is not a working token.
 const SCOPE = 'receipts:write';
 const READ_SCOPE = 'receipts:read';
-const SCOPES = [SCOPE, READ_SCOPE];
+const READ_WRITE_SCOPE = 'receipts:readwrite';
+const SCOPES = [SCOPE, READ_SCOPE, READ_WRITE_SCOPE];
+const ACCESS_BY_SCOPE = { [SCOPE]: 'import', [READ_SCOPE]: 'read', [READ_WRITE_SCOPE]: 'readwrite' };
+const SCOPE_BY_ACCESS = { read: READ_SCOPE, readwrite: READ_WRITE_SCOPE };
 const scopeOf = (stored) => (stored == null ? SCOPE : stored);
 const LAST_USED_THROTTLE_MS = 60 * 1000;
 const MAX_ACTIVE_TOKENS = 10;
@@ -30,10 +34,10 @@ function publicId(hash) {
 }
 
 // Only the SHA-256 hash is stored (doc id). The raw token is returned once.
-// `access` is what the web app sends: 'read' makes a read-only token, anything
-// else an import token, so no arbitrary scope string is ever stored.
+// `access` is what the web app sends: 'read' makes a read-only token, 'readwrite' a
+// read-and-add token, anything else an import token, so no arbitrary scope string is ever stored.
 async function createToken({ from, uid, label, access }) {
-  const scope = access === 'read' ? READ_SCOPE : SCOPE;
+  const scope = SCOPE_BY_ACCESS[access] || SCOPE;
   const clean = typeof label === 'string' ? label.trim().slice(0, 60) : '';
   const db = admin.firestore();
   const existing = await db.collection('import_tokens').where('from', '==', from).get();
@@ -51,7 +55,7 @@ async function createToken({ from, uid, label, access }) {
     lastUsedAt: null,
     revokedAt: null,
   });
-  return { token, id: publicId(hash), label: clean || 'AI assistant', access: scope === READ_SCOPE ? 'read' : 'import' };
+  return { token, id: publicId(hash), label: clean || 'AI assistant', access: ACCESS_BY_SCOPE[scope] };
 }
 
 async function listTokens(from) {
@@ -60,7 +64,7 @@ async function listTokens(from) {
     .map((doc) => ({
       id: publicId(doc.id),
       label: doc.get('label'),
-      access: scopeOf(doc.get('scope')) === READ_SCOPE ? 'read' : 'import',
+      access: ACCESS_BY_SCOPE[scopeOf(doc.get('scope'))] || 'import',
       createdAt: doc.get('createdAt')?.toMillis?.() || null,
       lastUsedAt: doc.get('lastUsedAt')?.toMillis?.() || null,
       revoked: Boolean(doc.get('revokedAt')),
@@ -104,4 +108,4 @@ async function authenticateToken(rawToken) {
   return { tokenId: publicId(hash), from: doc.get('from'), uid: doc.get('uid'), scope };
 }
 
-module.exports = { isWellFormedToken, TOKEN_PREFIX, SCOPE, READ_SCOPE, MAX_ACTIVE_TOKENS, hashToken, createToken, listTokens, revokeToken, authenticateToken };
+module.exports = { isWellFormedToken, TOKEN_PREFIX, SCOPE, READ_SCOPE, READ_WRITE_SCOPE, MAX_ACTIVE_TOKENS, hashToken, createToken, listTokens, revokeToken, authenticateToken };

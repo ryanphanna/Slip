@@ -84,6 +84,21 @@ describe('token scopes', () => {
     expect(fake.store.receipts?.size || 0).toBe(0);
   });
 
+  it('a read and add token lists both sets and can read and save', async () => {
+    seedOctober();
+    const token = await mint(PHONE_A, 'readwrite');
+    expect(fake.store.import_tokens.get(tokens.hashToken(token)).scope).toBe('receipts:readwrite');
+    expect(await listTools(token)).toEqual([...READ, 'create_receipt']);
+    const read = await callTool(token, 'get_monthly_spending');
+    expect(read.body.result.structuredContent).toMatchObject({ month: '2026-10', total: 62.5 });
+    const args = { schemaVersion: 1, idempotencyKey: 'key-0000002', merchant: 'Costco', currency: 'CAD', total: 1, date: '2026-10-01', category: 'Grocery', source: { client: 'claude' } };
+    const saved = await callTool(token, 'create_receipt', args);
+    expect(saved.body.result.isError).toBe(false);
+    const again = await callTool(token, 'create_receipt', args);
+    expect(again.body.result.structuredContent.receiptId).toBe(saved.body.result.structuredContent.receiptId);
+    expect((await callTool(token, 'nope')).body.error).toMatchObject({ code: -32602 });
+  });
+
   it('old token docs (receipts:write or no scope at all) still work as import tokens', async () => {
     const legacy = await mint(PHONE_A);
     expect(fake.store.import_tokens.get(tokens.hashToken(legacy)).scope).toBe('receipts:write');
@@ -111,10 +126,12 @@ describe('token scopes', () => {
     expect(read.access).toBe('read');
     expect(imp.access).toBe('import');
     expect(odd.access).toBe('import');
+    const both = await createImportToken({ ...auth, data: { label: 'Claude both', access: 'readwrite' } });
+    expect(both.access).toBe('readwrite');
     const scopes = [...fake.store.import_tokens.values()].map((d) => d.scope).sort();
-    expect(scopes).toEqual(['receipts:read', 'receipts:write', 'receipts:write']);
+    expect(scopes).toEqual(['receipts:read', 'receipts:readwrite', 'receipts:write', 'receipts:write']);
     const listed = (await listImportTokens(auth)).tokens;
-    expect(Object.fromEntries(listed.map((t) => [t.label, t.access]))).toEqual({ 'Claude read': 'read', 'Claude add': 'import', Odd: 'import' });
+    expect(Object.fromEntries(listed.map((t) => [t.label, t.access]))).toEqual({ 'Claude read': 'read', 'Claude add': 'import', Odd: 'import', 'Claude both': 'readwrite' });
   });
 });
 

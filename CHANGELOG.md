@@ -5,7 +5,7 @@ All notable changes to this project will be documented in this file.
 ## [Unreleased]
 
 ### Added
-- **Connect Slip to Claude on the web**: Settings now gives a link with the token built in, for apps like claude.ai that can't send a token separately. Treat the link like a password; revoking the token turns it off. (PLA-151)
+- **Connect Slip to Claude on the web**: Settings now gives a link with the token built in, for apps like claude.ai that can't send a token separately. Treat the link like a password; revoking the token turns it off. A Read and add token lets one connection both look up spending and save receipts. (PLA-151)
 - **Ask your AI assistant about your spending**: a separate read-only token from Settings lets Claude or ChatGPT look up monthly totals, receipts, budgets and points, using the same numbers as the web app. It can't add or change anything, and add-receipts tokens still can't read.
 - **A text when receipt reading breaks**: three times a day Slip checks for a run of failed receipts, Gemini key or quota errors, and texts Twilio couldn't deliver to Slip, and texts the owner only if something is wrong, at most once a day per problem. The owner can turn these texts off in Settings, and a Gemini key or quota problem on a photo is now recorded as itself instead of a vague read error, so the check catches it. (RYN-903)
 - **Export receipts to CSV**: Export CSV on the Receipts list downloads every receipt matching the current search and filters, not just the ones loaded, ready to open in Excel or Sheets. Transfer and Income show in the category column. (RYN-864)

@@ -1,4 +1,4 @@
-const { authenticateToken, isWellFormedToken, SCOPE, READ_SCOPE } = require('./import-tokens');
+const { authenticateToken, isWellFormedToken, SCOPE, READ_SCOPE, READ_WRITE_SCOPE } = require('./import-tokens');
 const { importReceipt } = require('./import-receipt');
 const { INPUT_SCHEMA } = require('./import-schema');
 const { READ_TOOLS, runReadTool } = require('./mcp-read-tools');
@@ -14,8 +14,9 @@ const TOOL = {
 };
 
 // A token sees and can call only its own scope's tools: import tokens can
-// only add receipts, read tokens can only look them up.
-const TOOLS_BY_SCOPE = { [SCOPE]: [TOOL], [READ_SCOPE]: READ_TOOLS };
+// only add receipts, read tokens can only look them up, read-and-add tokens
+// get both sets.
+const TOOLS_BY_SCOPE = { [SCOPE]: [TOOL], [READ_SCOPE]: READ_TOOLS, [READ_WRITE_SCOPE]: [...READ_TOOLS, TOOL] };
 const toolsFor = (scope) => TOOLS_BY_SCOPE[scope] || [];
 
 const rpcResult = (id, result) => ({ jsonrpc: '2.0', id, result });
