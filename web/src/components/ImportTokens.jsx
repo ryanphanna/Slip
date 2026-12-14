@@ -2,12 +2,12 @@ import { useEffect, useState } from 'react';
 import { call } from '../firebase.js';
 import { claudeLink } from '../mcpLink.js';
 
-const ACCESS_LABELS = { import: 'Add receipts', read: 'Read only', readwrite: 'Read and add' };
+const ACCESS_LABELS = { readwrite: 'Full access', import: 'Add receipts only', read: 'Read only' };
 
 export default function ImportTokens() {
   const [tokens, setTokens] = useState([]);
   const [label, setLabel] = useState('');
-  const [access, setAccess] = useState('import');
+  const [access, setAccess] = useState('readwrite');
   const [newToken, setNewToken] = useState('');
   const [message, setMessage] = useState('');
   const mcpUrl = import.meta.env.VITE_MCP_URL || '';
@@ -40,7 +40,7 @@ export default function ImportTokens() {
     <div className="setting-row">
       <span>
         <strong>Connect your own AI assistant</strong>
-        <small>An add-receipts token lets an assistant save receipts it reads, never see them. A read-only token lets it look up your receipts, monthly totals, budgets and points, never change them. A read and add token does both, so one connection covers your own Claude. Revoke access any time.</small>
+        <small>Full access lets your own Claude look up your spending and save receipts. Add receipts only is for helpers that should save receipts but never see them. Revoke access any time.</small>
       </span>
     </div>
     {mcpUrl && <p className="muted">Server address: <code>{mcpUrl}</code></p>}
@@ -56,16 +56,15 @@ export default function ImportTokens() {
     <div className="setting-row">
       <input aria-label="Token name" placeholder="Name, e.g. Claude" value={label} maxLength={60} onChange={(e) => setLabel(e.target.value)} />
       <select aria-label="Token access" value={access} onChange={(e) => setAccess(e.target.value)}>
-        <option value="import">Add receipts</option>
-        <option value="read">Read only</option>
-        <option value="readwrite">Read and add (for your own Claude)</option>
-      </select>
+        <option value="readwrite">Full access</option>
+        <option value="import">Add receipts only</option>
+        </select>
       <button onClick={create}>Create token</button>
     </div>
     {tokens.map((token) => <div className="setting-row" key={token.id}>
       <span>
         <strong>{token.label}</strong>
-        <small>{ACCESS_LABELS[token.access] || 'Add receipts'} · {token.revoked ? 'Revoked' : token.lastUsedAt ? `Last used ${new Date(token.lastUsedAt).toLocaleString()}` : 'Never used'}</small>
+        <small>{ACCESS_LABELS[token.access] || 'Add receipts only'} · {token.revoked ? 'Revoked' : token.lastUsedAt ? `Last used ${new Date(token.lastUsedAt).toLocaleString()}` : 'Never used'}</small>
       </span>
       {!token.revoked && <button className="token-revoke" onClick={() => revoke(token.id)}>Revoke</button>}
     </div>)}

@@ -90,12 +90,12 @@ Never copy card numbers, account or membership numbers, phone numbers, email add
 
 ## Sending receipts straight to Slip
 
-An assistant that can call tools can skip the file: connect Slip's AI import (the server address and token are in Slip's Settings) and call `create_receipt` once per receipt, with the same fields except `emailDate`. This needs an "Add receipts" token.
+An assistant that can call tools can skip the file: connect Slip's AI import (the server address and token are in Slip's Settings) and call `create_receipt` once per receipt, with the same fields except `emailDate`. This works with either kind of token: "Full access" or "Add receipts only".
 
 Apps that can't send a token separately, like a claude.ai custom connector, use the "Link for claude.ai" shown once beside a new token: `<server address>/t/<token>/mcp`. `<server address>?key=<token>` also works. The link carries the token, so treat it like a password; revoking the token turns it off.
 
 ## Looking up spending
 
-A "Read only" token from the same Settings card, on the same server address, gives the assistant four lookup tools instead: `get_monthly_spending` (one month by category, `month` as `YYYY-MM`), `search_receipts` (text, date range, category, at most 50), `get_budget_status` and `get_points`. They use the same numbers as the web app and texts. A read-only token can't save receipts, and an add-receipts token can't read them.
+A "Full access" token from the same Settings card, on the same server address, gives the assistant four lookup tools plus `create_receipt`. The lookup tools are: `get_monthly_spending` (one month by category, `month` as `YYYY-MM`), `search_receipts` (text, date range, category, at most 50), `get_budget_status` and `get_points`. They use the same numbers as the web app and texts. An "Add receipts only" token can save receipts but can't read them.
 
-A "Read and add" token (the one for your own Claude) gets both sets on one connection: the lookup tools and `create_receipt`. Saving keeps the same per-token rate limit and idempotency as an add-receipts token, so one claude.ai connector covers both jobs.
+Settings offers just these two choices. Full access is the one for your own Claude: one claude.ai connector covers both jobs, and saving keeps the same per-token rate limit and idempotency. Older read-only tokens (lookup only) still work and show as "Read only" in the token list.
