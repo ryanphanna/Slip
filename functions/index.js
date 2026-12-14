@@ -319,12 +319,13 @@ exports.revokeImportToken = callable(webApi.revokeImportToken);
 
 // Remote MCP endpoint for user-owned AI assistants. Import tokens get only
 // create_receipt; read-only tokens get only the lookup tools (lib/mcp-read-tools.js).
+// The token may also be in the link (/t/<token>/mcp or ?key=) for claude.ai; never log req.url or req.path.
 // No Gemini secret is bound, so this path cannot make Gemini calls.
 // One request at a time on one instance keeps the hourly rate-limit count race-free.
 exports.mcp = onRequest({ memory: '256MiB', concurrency: 1, maxInstances: 1, secrets: [allowedPhonesSecret] }, async (req, res) => {
   try {
     const rawLength = Number(req.headers['content-length']) || (req.rawBody ? req.rawBody.length : 0);
-    const result = await handleMcp({ method: req.method, headers: req.headers, body: req.body, rawLength });
+    const result = await handleMcp({ method: req.method, headers: req.headers, body: req.body, rawLength, path: req.path, query: req.query });
     for (const [key, value] of Object.entries(result.headers || {})) res.set(key, value);
     if (result.body === null) return res.status(result.status).end();
     return res.status(result.status).json(result.body);

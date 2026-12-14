@@ -14,7 +14,7 @@ Mint is gone in Canada, and credit card CSV exports only show a merchant name an
 - **Quick Confirmation**: Sends back a short receipt summary after each successful save.
 - **Detailed History**: Stores itemized receipts with merchant, date, totals, tax, categories, and line items.
 - **AI Assistant Import**: Connect your own AI assistant to add receipts from photos.
-- **AI Assistant Lookups**: A separate read-only token lets your assistant look up monthly totals, receipts, budgets and points.
+- **AI Assistant Lookups**: A separate read-only token lets your assistant look up monthly totals, receipts, budgets and points. Settings also gives a link with the token built in, for claude.ai custom connectors.
 - **Budgets**: Set per-category monthly budgets and get weekly SMS budget checks.
 - **Digests**: Monthly spending recap texts.
 - **Web Inbox**: Browse, search, filter, and correct receipts in the browser.

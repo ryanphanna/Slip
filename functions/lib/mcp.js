@@ -31,6 +31,23 @@ function bearer(headers) {
   return match ? match[1] : null;
 }
 
+// Connectors like claude.ai can't send a header, so the token may also ride in
+// the link: /t/<token>/mcp (first choice) or ?key=<token> on the plain endpoint.
+// Order: path, Bearer header, ?key=. A malformed token anywhere is rejected, never
+// replaced by a later source. Nothing here is ever logged or echoed back.
+const PATH_TOKEN = /^\/t\/([^/]+)\/mcp\/?$/;
+
+function extractToken({ path, headers, query }) {
+  if (typeof path === 'string' && path.startsWith('/t/')) {
+    const match = PATH_TOKEN.exec(path);
+    return match ? match[1] : null;
+  }
+  const fromHeader = bearer(headers);
+  if (fromHeader) return fromHeader;
+  const key = query?.key;
+  return typeof key === 'string' && key.length <= MAX_AUTH_HEADER_LENGTH ? key : null;
+}
+
 // One response for every kind of bad credential (missing, malformed, unknown,
 // revoked, no longer allowed), so callers learn nothing about which it was.
 const UNAUTHORIZED = () => ({
@@ -40,7 +57,7 @@ const UNAUTHORIZED = () => ({
 });
 
 // Stateless MCP over HTTP (JSON responses). Returns { status, body, headers? }.
-async function handleMcp({ method, headers, body, rawLength }) {
+async function handleMcp({ method, headers, body, rawLength, path, query }) {
   if (method !== 'POST') return { status: 405, headers: { Allow: 'POST' }, body: rpcError(null, -32000, 'Use POST') };
   // Everything up to the token lookup is free of I/O, so junk requests are
   // turned away before they can occupy the single instance.
@@ -49,7 +66,7 @@ async function handleMcp({ method, headers, body, rawLength }) {
     return { status: 413, body: rpcError(null, -32600, 'Request too large') };
   }
 
-  const token = bearer(headers);
+  const token = extractToken({ path, headers, query });
   if (!isWellFormedToken(token)) return UNAUTHORIZED();
 
   const identity = await authenticateToken(token);
@@ -94,4 +111,4 @@ async function handleMcp({ method, headers, body, rawLength }) {
   }
 }
 
-module.exports = { handleMcp, MAX_BODY_BYTES };
+module.exports = { handleMcp, extractToken, MAX_BODY_BYTES };

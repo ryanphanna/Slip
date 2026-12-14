@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { call } from '../firebase.js';
+import { claudeLink } from '../mcpLink.js';
 
 export default function ImportTokens() {
   const [tokens, setTokens] = useState([]);
@@ -8,6 +9,7 @@ export default function ImportTokens() {
   const [newToken, setNewToken] = useState('');
   const [message, setMessage] = useState('');
   const mcpUrl = import.meta.env.VITE_MCP_URL || '';
+  const link = claudeLink(mcpUrl, newToken);
   const refresh = () => call('listImportTokens').then((result) => setTokens(result.tokens)).catch(() => setMessage('Could not load tokens.'));
   useEffect(() => { refresh(); }, []);
 
@@ -43,6 +45,11 @@ export default function ImportTokens() {
     {newToken && <div className="new-token">
       <p><strong>Copy this token now. It won’t be shown again.</strong></p>
       <code>{newToken}</code> <button onClick={() => { navigator.clipboard?.writeText(newToken); }}>Copy</button> <button onClick={() => setNewToken('')}>Done</button>
+      {link && <>
+        <p><strong>Link for claude.ai</strong></p>
+        <code>{link}</code> <button onClick={() => { navigator.clipboard?.writeText(link); }}>Copy link</button>
+        <p className="muted">For apps that can’t send a token separately. Treat this link like a password; revoking the token turns it off.</p>
+      </>}
     </div>}
     <div className="setting-row">
       <input aria-label="Token name" placeholder="Name, e.g. Claude" value={label} maxLength={60} onChange={(e) => setLabel(e.target.value)} />
